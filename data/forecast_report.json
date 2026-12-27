@@ -1,6 +1,6 @@
 {
   "version": "v2",
-  "generated_at_utc": "2026-12-27T13:25:18Z",
+  "generated_at_utc": "2026-12-27T14:00:43Z",
   "data_as_of": "2026-12-25",
   "current_kr": 14.0,
   "next_meeting": "2027-02-12",
@@ -962,17 +962,17 @@
       "id": "moex_indices",
       "name": "Индексы IMOEX / RTSI / RVI / RGBI",
       "provider": "iss.moex.com",
-      "status": "ok",
-      "last_date": "2026-12-25",
-      "detail": "IMOEX/RTSI/RVI/RGBI"
+      "status": "fallback",
+      "last_date": "—",
+      "detail": "fallback: Remote end closed connection without response"
     },
     {
       "id": "moex_br",
       "name": "Нефть Brent (фьючерс BR)",
       "provider": "iss.moex.com",
-      "status": "ok",
-      "last_date": "2026-12-25",
-      "detail": "контракт BRF7+BRG7"
+      "status": "fallback",
+      "last_date": "—",
+      "detail": "fallback: Remote end closed connection without response"
     },
     {
       "id": "cbr_infl",
