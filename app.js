@@ -154,7 +154,7 @@
           <div class="card-head ai-card-head">
             <div>
               <h2>ИИ-разбор и риторика ЦБ РФ</h2>
-              <p class="card-sub">Модель: ${esc(ai.model || "GitHub Models")} · цифры v2 без изменений</p>
+              <p class="card-sub">Модель: ${esc(ai.model || "OpenRouter")} · цифры v2 без изменений</p>
             </div>
             <div class="ai-head-right">
               <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
@@ -211,7 +211,7 @@
           <div class="card-head">
             <div>
               <h2>ИИ-аналитика и индекс риторики ЦБ РФ</h2>
-              <p class="card-sub">Ожидание первой генерации комментария через GitHub Models</p>
+              <p class="card-sub">Ожидание первой генерации комментария через OpenRouter</p>
             </div>
           </div>
           <p class="ai-summary">Запустите вручную рабочий процесс <code>Update Key Rate Forecast</code> в GitHub Actions (или дождитесь расписания пн/ср/пт), чтобы сформировать первый ИИ-отчёт по риторике ЦБ РФ и текущим сигналам модели v2.</p>

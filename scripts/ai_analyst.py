@@ -5,9 +5,9 @@
 Принципы работы:
 - НЕ изменяет числовой прогноз v2 (data/forecast_report.json остаётся 100% детерминированным).
 - Загружает официальные пресс-релизы и резюме обсуждения ключевой ставки с cbr.ru.
-- Формирует структурированный разбор в data/ai_commentary.json через GitHub Models
-  (встроенный GITHUB_TOKEN с правом models: read) либо через опциональный BYOK-ключ
-  (LLM_API_KEY / GEMINI_API_KEY).
+- Формирует структурированный разбор в data/ai_commentary.json через OpenRouter
+  (OPENROUTER_API_KEY, бесплатный авто-роутер openrouter/free) либо через опциональный
+  BYOK-ключ (LLM_API_KEY / GROQ_API_KEY / GEMINI_API_KEY).
 - Работает 100% на стандартной библиотеке Python.
 
 Запуск:
@@ -25,6 +25,7 @@ import os
 import re
 import ssl
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -659,6 +660,23 @@ def _dedupe(items):
 
 
 def _select_provider():
+    if os.environ.get("OPENROUTER_API_KEY"):
+        custom_model = (os.environ.get("OPENROUTER_MODEL") or "").strip()
+        models = (
+            [custom_model, "openrouter/free"]
+            if custom_model
+            else ["openrouter/free", "google/gemma-4-31b-it:free", "openrouter/free"]
+        )
+        return {
+            "provider": "openrouter",
+            "api_key": os.environ["OPENROUTER_API_KEY"],
+            "url": "https://openrouter.ai/api/v1/chat/completions",
+            "models": models,
+            "headers": {
+                "HTTP-Referer": "https://nikita634241.github.io/cbr-rate-forecast/",
+                "X-Title": "CBR Key Rate Forecast v2",
+            },
+        }
     if os.environ.get("LLM_API_KEY"):
         return {
             "provider": "custom-llm",
@@ -667,44 +685,73 @@ def _select_provider():
             "models": [os.environ.get("LLM_MODEL") or "gpt-4o-mini"],
             "headers": {},
         }
+    if os.environ.get("GROQ_API_KEY"):
+        return {
+            "provider": "groq",
+            "api_key": os.environ["GROQ_API_KEY"],
+            "url": "https://api.groq.com/openai/v1/chat/completions",
+            "models": _dedupe([
+                os.environ.get("GROQ_MODEL"),
+                "openai/gpt-oss-120b",
+                "qwen/qwen3.8-27b",
+            ]),
+            "headers": {},
+        }
     if os.environ.get("GEMINI_API_KEY"):
         return {
             "provider": "gemini",
             "api_key": os.environ["GEMINI_API_KEY"],
             "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
             "models": _dedupe([
-                os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash",
-                "gemini-2.0-flash",
+                os.environ.get("GEMINI_MODEL"),
+                "gemini-2.5-flash",
             ]),
             "headers": {},
-        }
-    if os.environ.get("GITHUB_TOKEN"):
-        return {
-            "provider": "github-models",
-            "api_key": os.environ["GITHUB_TOKEN"],
-            "url": "https://models.github.ai/inference/chat/completions",
-            "models": _dedupe([
-                os.environ.get("GH_MODELS_MODEL"),
-                "openai/gpt-4.1",
-                "openai/gpt-4.1-mini",
-                "openai/gpt-4o-mini",
-            ]),
-            "headers": {"Accept": "application/vnd.github+json"},
         }
     return None
 
 
-def _post_chat_completion(url, headers, payload, timeout=60):
+def _post_chat_completion(url, headers, payload, timeout=75):
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        raw_text = resp.read().decode("utf-8", errors="replace")
+        if not raw_text.strip():
+            raise ValueError(
+                f"HTTP {resp.status} non-JSON ({resp.headers.get('Content-Type')}): {raw_text[:200]!r}"
+            )
+        try:
+            return json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"HTTP {resp.status} non-JSON ({resp.headers.get('Content-Type')}): {raw_text[:200]!r}"
+            ) from exc
+
+
+def _extract_message_content(message):
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content")
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]))
+        return "".join(parts)
+    if content is None:
+        return ""
+    return str(content)
 
 
 def call_llm(system_prompt, user_prompt):
     cfg = _select_provider()
     if not cfg:
-        print("AI provider token not configured (set GITHUB_TOKEN, GEMINI_API_KEY, or LLM_API_KEY).")
+        print(
+            "AI provider token not configured "
+            "(set OPENROUTER_API_KEY, LLM_API_KEY, GROQ_API_KEY, or GEMINI_API_KEY)."
+        )
         return None
 
     base_headers = {
@@ -713,7 +760,10 @@ def call_llm(system_prompt, user_prompt):
         **cfg["headers"],
     }
 
-    for model in cfg["models"]:
+    rf_keywords = ("response_format", "json_object", "structured", "parameter")
+    total_models = len(cfg["models"])
+
+    for idx, model in enumerate(cfg["models"]):
         payload = {
             "model": model,
             "messages": [
@@ -721,34 +771,67 @@ def call_llm(system_prompt, user_prompt):
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.25,
-            "max_tokens": 2200,
+            "max_tokens": 4000,
             "response_format": {"type": "json_object"},
         }
         try:
             try:
-                body = _post_chat_completion(cfg["url"], base_headers, payload, timeout=60)
+                body = _post_chat_completion(cfg["url"], base_headers, payload, timeout=75)
             except urllib.error.HTTPError as exc:
                 err_txt = exc.read().decode("utf-8", errors="replace")[:400]
-                if exc.code == 400 and "response_format" in err_txt.lower():
+                if exc.code == 400 and any(k in err_txt.lower() for k in rf_keywords):
                     payload.pop("response_format", None)
-                    body = _post_chat_completion(cfg["url"], base_headers, payload, timeout=60)
+                    body = _post_chat_completion(cfg["url"], base_headers, payload, timeout=75)
                 else:
                     print(f"[{cfg['provider']}] {model} HTTP {exc.code}: {err_txt}")
+                    if idx + 1 < total_models:
+                        time.sleep(2)
                     continue
 
-            content = body["choices"][0]["message"]["content"]
+            choice = (body.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            content = _extract_message_content(message)
+            if not content.strip():
+                print(
+                    f"[{cfg['provider']}] {model} empty content "
+                    f"(finish_reason={choice.get('finish_reason')!r}, refusal={message.get('refusal')!r})"
+                )
+                if "response_format" in payload:
+                    payload.pop("response_format", None)
+                    body = _post_chat_completion(cfg["url"], base_headers, payload, timeout=75)
+                    choice = (body.get("choices") or [{}])[0]
+                    message = choice.get("message") or {}
+                    content = _extract_message_content(message)
+                    if not content.strip():
+                        print(
+                            f"[{cfg['provider']}] {model} retry empty content "
+                            f"(finish_reason={choice.get('finish_reason')!r}, refusal={message.get('refusal')!r})"
+                        )
+                        if idx + 1 < total_models:
+                            time.sleep(2)
+                        continue
+                else:
+                    if idx + 1 < total_models:
+                        time.sleep(2)
+                    continue
+
             raw_obj = _extract_json_object(content)
             analysis = normalize_analysis(raw_obj)
+            actual_model = _to_str(body.get("model"), model)
             return {
                 "provider": cfg["provider"],
-                "model": model,
+                "model": actual_model,
                 "analysis": analysis,
             }
         except urllib.error.HTTPError as exc:
             err_txt = exc.read().decode("utf-8", errors="replace")[:300]
             print(f"[{cfg['provider']}] {model} retry HTTP {exc.code}: {err_txt}")
+            if idx + 1 < total_models:
+                time.sleep(2)
         except Exception as exc:
             print(f"[{cfg['provider']}] {model} failed: {exc}")
+            if idx + 1 < total_models:
+                time.sleep(2)
 
     return None
 
