@@ -1,0 +1,80 @@
+name: Check CBR & MOEX Access
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe official CBR and MOEX endpoints
+        shell: python
+        run: |
+          import datetime, time, urllib.error, urllib.request
+
+          today = datetime.date.today()
+          d_to = today.strftime("%d.%m.%Y")
+          d_from = (today - datetime.timedelta(days=20)).strftime("%d.%m.%Y")
+          d_to_s = today.strftime("%d/%m/%Y")
+          d_from_s = (today - datetime.timedelta(days=20)).strftime("%d/%m/%Y")
+          m_to = today.strftime("%m.%Y")
+          m_from_y = f"01.{today.year}"
+          m_from_mb = f"01.{today.year - 1}"
+          iso_to = today.isoformat()
+          iso_from = (today - datetime.timedelta(days=14)).isoformat()
+
+          probes = [
+              ("cbr_cal_mp", "https://www.cbr.ru/dkp/cal_mp/"),
+              ("cbr_keyrate", f"https://www.cbr.ru/hd_base/KeyRate/?UniDbQuery.Posted=True&UniDbQuery.From={d_from}&UniDbQuery.To={d_to}"),
+              ("cbr_zcyc", f"https://www.cbr.ru/hd_base/zcyc_params/?UniDbQuery.Posted=True&UniDbQuery.From={d_from}&UniDbQuery.To={d_to}"),
+              ("cbr_ruonia", f"https://www.cbr.ru/hd_base/ruonia/dynamics/?UniDbQuery.Posted=True&UniDbQuery.From={d_from}&UniDbQuery.To={d_to}"),
+              ("cbr_depo", f"https://www.cbr.ru/statistics/avgprocstav/?UniDbQuery.Posted=True&UniDbQuery.From={d_from}&UniDbQuery.To={d_to}"),
+              ("cbr_bliq", f"https://www.cbr.ru/hd_base/bliquidity/?UniDbQuery.Posted=True&UniDbQuery.From={d_from}&UniDbQuery.To={d_to}"),
+              ("cbr_usd_xml", f"https://www.cbr.ru/scripts/XML_dynamic.asp?date_req1={d_from_s}&date_req2={d_to_s}&VAL_NM_RQ=R01235"),
+              ("cbr_infl", f"https://www.cbr.ru/hd_base/infl/?UniDbQuery.Posted=True&UniDbQuery.From={m_from_y}&UniDbQuery.To={m_to}"),
+              ("cbr_mb_nd", f"https://www.cbr.ru/hd_base/mb_nd/mb_nd_month/?UniDbQuery.Posted=True&UniDbQuery.From={m_from_mb}&UniDbQuery.To={m_to}"),
+              ("cbr_infl_exp_page", "https://www.cbr.ru/statistics/ddkp/inflationary_expectations/"),
+              ("cbr_dkfs_page", "https://www.cbr.ru/statistics/macro_itm/dkfs/"),
+              ("moex_rgbi", f"https://iss.moex.com/iss/history/engines/stock/markets/index/securities/RGBI.json?from={iso_from}&till={iso_to}"),
+              ("moex_forts_br", "https://iss.moex.com/iss/engines/futures/markets/forts/securities.json?iss.meta=off&securities.columns=SECID,ASSETCODE,LASTTRADEDATE"),
+          ]
+
+          headers = {
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
+              "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+              "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8",
+          }
+
+          print(f"{'SOURCE':20s} | {'STATUS':6s} | {'TIME':7s} | {'BYTES':8s} | RESULT")
+          print("-" * 68)
+          failed = []
+          for name, url in probes:
+              t0 = time.monotonic()
+              try:
+                  req = urllib.request.Request(url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      body = resp.read()
+                      status = resp.status
+                      dt = time.monotonic() - t0
+                      ok = status == 200 and len(body) > 200
+                      tag = "OK" if ok else "SUSPECT"
+                      if not ok:
+                          failed.append((name, status, f"len={len(body)}"))
+                      print(f"{name:20s} | {str(status):6s} | {dt:6.2f}s | {len(body):8d} | {tag}")
+              except urllib.error.HTTPError as e:
+                  dt = time.monotonic() - t0
+                  failed.append((name, e.code, str(e.reason)))
+                  print(f"{name:20s} | {str(e.code):6s} | {dt:6.2f}s | {'0':8s} | BLOCKED ({e.reason})")
+              except Exception as e:
+                  dt = time.monotonic() - t0
+                  failed.append((name, "ERR", str(e)))
+                  print(f"{name:20s} | {'ERR':6s} | {dt:6.2f}s | {'0':8s} | BLOCKED ({e})")
+
+          print("-" * 68)
+          if not failed:
+              print("VERDICT: ALL OK — Вариант А (GitHub Pages + GitHub Actions) работает напрямую!")
+          else:
+              print(f"VERDICT: BLOCKED ({len(failed)}/{len(probes)}) — нужен план Б: self-hosted runner или локальный/РФ VPS push.")
+              for name, code, msg in failed:
+                  print(f"  - {name}: {code} ({msg})")

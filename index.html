@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Прогноз ключевой ставки ЦБ РФ · v2</title>
+  <link rel="stylesheet" href="interface.css">
+</head>
+<body>
+  <header class="sitebar">
+    <div class="sitebar-title">
+      <b>Ключевая ставка ЦБ РФ</b>
+      <span>Модель v2 · Автономный прогноз</span>
+    </div>
+    <div class="sitebar-actions">
+      <button type="button" class="btn btn-primary" id="btn-refresh">Обновить с сервера</button>
+      <a class="btn btn-ghost" id="link-actions" href="#" target="_blank" rel="noopener noreferrer" hidden>Пересчёт в Actions ↗</a>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar" aria-label="Разделы">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">КС</div>
+        <div>
+          <b>Прогноз ставки ЦБ</b>
+          <small>M1 · M2 · M3 · v2</small>
+        </div>
+      </div>
+
+      <nav class="tabs" id="nav" aria-label="Навигация">
+        <button type="button" class="tab active" data-view="overview">Обзор и траектория</button>
+        <button type="button" class="tab" data-view="table">Таблица прогнозов</button>
+        <button type="button" class="tab" data-view="ranges">Диапазоны точности</button>
+        <button type="button" class="tab" data-view="sources">Источники и методика</button>
+      </nav>
+
+      <div class="sidebar-meta" id="sidebar-meta">
+        <div class="meta-row"><span>Загрузка данных…</span></div>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <section class="status-banner" id="status-banner" hidden></section>
+      <div id="content">
+        <div class="card empty-state">Загрузка актуального отчёта <code>data/forecast_report.json</code>…</div>
+      </div>
+    </main>
+  </div>
+
+  <footer class="footer">
+    Статический отчёт на GitHub Pages · Расчёт выполняется без ИИ по официальным данным cbr.ru и iss.moex.com · Обновление по расписанию (пн/ср/пт)
+  </footer>
+
+  <div class="chart-tooltip" id="chart-tooltip" role="tooltip" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

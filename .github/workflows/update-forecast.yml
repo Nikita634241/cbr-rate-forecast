@@ -1,0 +1,42 @@
+name: Update Key Rate Forecast
+
+on:
+  schedule:
+    # Пн, ср, пт в 20:30 МСК (17:30 UTC) — после закрытия торгов MOEX и публикации КБД ОФЗ
+    - cron: '30 17 * * 1,3,5'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-forecast
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Run autonomous forecast update
+        run: python scripts/update_forecast.py
+
+      - name: Commit updated forecast
+        run: |
+          if git diff --quiet data/forecast_report.json data/live_cache.json.gz; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/forecast_report.json data/live_cache.json.gz
+          git commit -m "Update CBR key rate forecast [skip ci]"
+          git push
