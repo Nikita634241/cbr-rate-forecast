@@ -4,6 +4,7 @@
 
   const state = {
     report: null,
+    ai: null,
     view: "overview",
     bands: { narrow: true, main: true, wide: true },
   };
@@ -49,6 +50,38 @@
     return "= 0.00 п.п.";
   }
 
+  function stanceBadgeClass(stance) {
+    if (stance === "hawkish") return "badge-hike";
+    if (stance === "dovish") return "badge-cut";
+    return "badge-hold";
+  }
+
+  function stanceGaugePct(score) {
+    const n = Number(score);
+    if (!Number.isFinite(n)) return 50;
+    const clamped = Math.max(-2, Math.min(2, n));
+    return ((clamped + 2) / 4) * 100;
+  }
+
+  function fmtSignedScore(score) {
+    const n = Number(score);
+    if (!Number.isFinite(n)) return "0.0";
+    return (n > 0 ? "+" : "") + n.toFixed(1);
+  }
+
+  function switchView(viewName) {
+    state.view = viewName;
+    document.querySelectorAll("#nav .tab").forEach((b) => {
+      b.classList.toggle("active", b.getAttribute("data-view") === viewName);
+    });
+    render();
+    try {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (_) {
+      window.scrollTo(0, 0);
+    }
+  }
+
   function findEntry(code) {
     return (state.report?.entries || []).find((e) => e.horizon_code === code) || null;
   }
@@ -90,13 +123,212 @@
     const srcText = r.mode === "offline"
       ? `оффлайн (${offCount})`
       : (fbCount > 0 ? `${okCount}/${r.sources.length} ok (${fbCount} fallback)` : `${okCount}/${r.sources.length} ok`);
+    const aiRhet = state.ai?.status === "ok" ? state.ai.analysis?.rhetoric : null;
+    const rhetRow = aiRhet
+      ? `<div class="meta-row"><span>Риторика ЦБ</span><strong><span class="badge ${stanceBadgeClass(aiRhet.stance)}">${esc(aiRhet.stance_label || aiRhet.stance)} (${fmtSignedScore(aiRhet.score)})</span></strong></div>`
+      : "";
     el.innerHTML = `
       <div class="meta-row"><span>Текущая КС</span><strong>${fmtPct(r.current_kr)}</strong></div>
       <div class="meta-row"><span>Данные на</span><strong>${esc(fmtRuDate(r.data_as_of))}</strong></div>
       <div class="meta-row"><span>Ближ. заседание</span><strong>${esc(fmtRuDate(r.next_meeting))}</strong></div>
       <div class="meta-row"><span>Расчёт</span><strong>${esc(fmtUtcToMsk(r.generated_at_utc))}</strong></div>
       <div class="meta-row"><span>Источники</span><strong>${esc(srcText)}</strong></div>
+      ${rhetRow}
     `;
+  }
+
+  function renderAiSummaryCard() {
+    const ai = state.ai;
+    if (!ai) return "";
+    const lp = ai.sources?.latest_pr;
+    const prLink = lp?.url
+      ? `<a class="source-link" href="${esc(lp.url)}" target="_blank" rel="noopener noreferrer">Пресс-релиз ЦБ от ${esc(fmtRuDate(lp.date))} ↗</a>`
+      : "";
+
+    if (ai.status === "ok" && ai.analysis) {
+      const a = ai.analysis;
+      const rh = a.rhetoric || {};
+      const accentCls = rh.stance === "hawkish" ? "ai-hawkish" : (rh.stance === "dovish" ? "ai-dovish" : "ai-neutral");
+      return `
+        <section class="card ai-card ${accentCls}">
+          <div class="card-head ai-card-head">
+            <div>
+              <h2>ИИ-разбор и риторика ЦБ РФ</h2>
+              <p class="card-sub">Модель: ${esc(ai.model || "GitHub Models")} · цифры v2 без изменений</p>
+            </div>
+            <div class="ai-head-right">
+              <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Полный разбор →</button>
+            </div>
+          </div>
+          <p class="ai-headline">${esc(a.headline)}</p>
+          <p class="ai-summary">${esc(a.executive_summary)}</p>
+          <div class="ai-meta-bar">
+            ${prLink}
+            <span>Обновлено: ${esc(fmtUtcToMsk(ai.generated_at_utc))}</span>
+          </div>
+        </section>`;
+    }
+
+    if (ai.status === "pending_ai") {
+      return `
+        <section class="card ai-card ai-neutral">
+          <div class="card-head ai-card-head">
+            <div>
+              <h2>ИИ-разбор и риторика ЦБ РФ</h2>
+              <p class="card-sub">Ссылки на официальные публикации ЦБ РФ уже подключены. Первый ИИ-комментарий появится автоматически после следующего запуска <code>Update Key Rate Forecast</code> в GitHub Actions.</p>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Открыть раздел →</button>
+          </div>
+          ${prLink ? `<div class="ai-meta-bar">${prLink}</div>` : ""}
+        </section>`;
+    }
+
+    return "";
+  }
+
+  function renderAiTab() {
+    const ai = state.ai;
+    const renderSourceLinks = (src) => {
+      if (!src) return "";
+      const items = [];
+      if (src.latest_pr?.url) {
+        items.push(`<a class="source-link" href="${esc(src.latest_pr.url)}" target="_blank" rel="noopener noreferrer">Последний пресс-релиз ЦБ (${esc(fmtRuDate(src.latest_pr.date))}) ↗</a>`);
+      }
+      if (src.prev_pr?.url) {
+        items.push(`<a class="source-link" href="${esc(src.prev_pr.url)}" target="_blank" rel="noopener noreferrer">Предыдущий пресс-релиз (${esc(fmtRuDate(src.prev_pr.date))}) ↗</a>`);
+      }
+      if (src.latest_summary?.url) {
+        const lagNote = src.latest_summary.for_current_pr === false ? " · к пред. заседанию" : "";
+        items.push(`<a class="source-link" href="${esc(src.latest_summary.url)}" target="_blank" rel="noopener noreferrer">Резюме обсуждения КС (${esc(fmtRuDate(src.latest_summary.date))}${lagNote}) ↗</a>`);
+      }
+      return items.length ? `<div class="source-links">${items.join("")}</div>` : "";
+    };
+
+    if (!ai || ai.status !== "ok" || !ai.analysis) {
+      return `
+        <section class="card ai-card ai-neutral">
+          <div class="card-head">
+            <div>
+              <h2>ИИ-аналитика и индекс риторики ЦБ РФ</h2>
+              <p class="card-sub">Ожидание первой генерации комментария через GitHub Models</p>
+            </div>
+          </div>
+          <p class="ai-summary">Запустите вручную рабочий процесс <code>Update Key Rate Forecast</code> в GitHub Actions (или дождитесь расписания пн/ср/пт), чтобы сформировать первый ИИ-отчёт по риторике ЦБ РФ и текущим сигналам модели v2.</p>
+          ${renderSourceLinks(ai?.sources)}
+        </section>`;
+    }
+
+    const a = ai.analysis;
+    const rh = a.rhetoric || {};
+    const pct = stanceGaugePct(rh.score);
+    const deltaChips = (ai.deltas || []).length
+      ? `<div class="delta-chips">${ai.deltas.slice(0, 12).map((d) => `<span class="delta-chip"><b>${esc(d.label)}:</b> ${esc(d.diff)}</span>`).join("")}</div>`
+      : "";
+    const quotesHtml = (rh.key_quotes || []).length
+      ? `<ul class="quote-list">${rh.key_quotes.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>`
+      : `<p class="card-sub">Ключевые тезисы не выделены.</p>`;
+    const scenariosHtml = (a.scenarios || []).map((sc) => `
+      <article class="scenario-card scenario-${esc(sc.kind || "base")}">
+        <div class="scenario-top">
+          <strong>${esc(sc.name)}</strong>
+          <span class="badge ${sc.kind === "hawkish" ? "badge-hike" : (sc.kind === "dovish" ? "badge-cut" : "badge-model")}">${esc(sc.rate_label || "—")}</span>
+        </div>
+        <div class="scenario-prob">Ориентир вероятности: <b>${esc(sc.probability_hint || "—")}</b></div>
+        <p>${esc(sc.summary || "")}</p>
+        ${(sc.triggers || []).length ? `<ul>${sc.triggers.map((t) => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}
+      </article>`).join("");
+    const triggersHtml = (a.watch_triggers || []).map((tr) => `
+      <div class="trigger-item">
+        <strong>${esc(tr.factor)}</strong>
+        <p>${esc(tr.why)}</p>
+      </div>`).join("");
+
+    return `
+      <section class="card ai-card ${rh.stance === "hawkish" ? "ai-hawkish" : (rh.stance === "dovish" ? "ai-dovish" : "ai-neutral")}">
+        <div class="card-head">
+          <div>
+            <h2>Синтез и вердикт ИИ</h2>
+            <p class="card-sub">Подготовлено поверх зафиксированных цифр v2 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
+          </div>
+          <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
+        </div>
+        <p class="ai-headline ai-headline-lg">${esc(a.headline)}</p>
+        <p class="ai-summary">${esc(a.executive_summary)}</p>
+        <div class="note-grid" style="margin-top:14px">
+          <div class="note-box">
+            <h3>Модель v2 vs риторика ЦБ</h3>
+            <p style="margin:0">${esc(a.model_vs_rhetoric || "—")}</p>
+          </div>
+          <div class="note-box">
+            <h3>Что изменилось с прошлого расчёта</h3>
+            <p style="margin:0">${esc(a.whats_changed || "—")}</p>
+            ${deltaChips}
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Индекс риторики ЦБ РФ</h2>
+            <p class="card-sub">Шкала от −2.0 (сильно голубиная) до +2.0 (сильно ястребиная)</p>
+          </div>
+          <span class="badge ${stanceBadgeClass(rh.stance)}">${fmtSignedScore(rh.score)}</span>
+        </div>
+        <div class="rhetoric-gauge">
+          <div class="rhetoric-track">
+            <span class="rhetoric-marker" style="left:${pct.toFixed(1)}%" title="${fmtSignedScore(rh.score)}"></span>
+          </div>
+          <div class="rhetoric-scale">
+            <span>−2.0 Голубиная</span>
+            <span>0.0 Нейтральная</span>
+            <span>+2.0 Ястребиная</span>
+          </div>
+        </div>
+        <div class="note-grid" style="margin-top:14px">
+          <div class="note-box">
+            <h3>Сдвиг сигнала ЦБ</h3>
+            <p style="margin:0">${esc(rh.signal_shift || "—")}</p>
+          </div>
+          <div class="note-box">
+            <h3>Ключевые сигналы и тезисы</h3>
+            ${quotesHtml}
+          </div>
+        </div>
+        ${renderSourceLinks(ai.sources)}
+      </section>
+
+      ${scenariosHtml ? `
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>Три сценария к ближайшему заседанию</h2>
+            <p class="card-sub">Сформированы по сочетанию вероятностей M1 и официальных сигналов ЦБ РФ</p>
+          </div>
+        </div>
+        <div class="scenario-grid">${scenariosHtml}</div>
+      </section>` : ""}
+
+      ${triggersHtml ? `
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h2>За чем следить до заседания</h2>
+            <p class="card-sub">Ключевые макро- и рыночные триггеры, способные сдвинуть решение ЦБ</p>
+          </div>
+        </div>
+        <div class="trigger-grid">${triggersHtml}</div>
+      </section>` : ""}
+
+      <section class="card ai-footnote">
+        <p style="margin:0 0 6px">${esc(a.disclaimer || "")}</p>
+        <div class="ai-meta-bar">
+          <span>Провайдер: <b>${esc(ai.provider || "—")}</b> · модель: <code>${esc(ai.model || "—")}</code></span>
+          <span>Сформировано: ${esc(fmtUtcToMsk(ai.generated_at_utc))}</span>
+          <span>Источник цифр: <code>data/forecast_report.json</code> (v2)</span>
+        </div>
+      </section>`;
   }
 
   function renderOverview() {
@@ -153,6 +385,8 @@
 
     return `
       <section class="kpi-grid">${cards}</section>
+
+      ${renderAiSummaryCard()}
 
       <section class="card">
         <div class="card-head">
@@ -440,11 +674,11 @@
             </ul>
           </div>
           <div class="note-box">
-            <h3>Ограничения работы без ИИ</h3>
+            <h3>Разделение ответственности: v2 + ИИ-слой</h3>
             <ul>
-              <li>Модель не читает тексты пресс-релизов ЦБ — видит сигналы косвенно через кривую ОФЗ, RGBI, RUONIA и ставки вкладов.</li>
-              <li>Внеплановые шоки (экстренные заседания) статистически не предсказуемы до реакции рынка.</li>
-              <li>Макростатистика (ИПЦ, M2, кредиты) выходит с лагом 10–20 дней — модели обучены с этим лагом.</li>
+              <li><strong>Цифры v2 (без ИИ):</strong> <code>data/forecast_report.json</code> рассчитывается чистой эконометрикой и не модифицируется языковой моделью.</li>
+              <li><strong>ИИ-слой:</strong> <code>data/ai_commentary.json</code> читает официальные пресс-релизы и резюме ЦБ РФ, оценивает риторику и интерпретирует драйверы v2.</li>
+              <li><strong>Ограничения:</strong> внеплановые шоки (экстренные заседания) непредсказуемы; макростатистика (ИПЦ, M2, кредиты) выходит с лагом 10–20 дней.</li>
             </ul>
           </div>
         </div>
@@ -495,6 +729,7 @@
     renderSidebarMeta();
     const content = document.getElementById("content");
     if (state.view === "overview") content.innerHTML = renderOverview();
+    else if (state.view === "ai") content.innerHTML = renderAiTab();
     else if (state.view === "table") content.innerHTML = renderTable();
     else if (state.view === "ranges") content.innerHTML = renderRanges();
     else content.innerHTML = renderSources();
@@ -510,6 +745,9 @@
           }
         });
       });
+      content.querySelectorAll("[data-goto-view]").forEach((btn) => {
+        btn.addEventListener("click", () => switchView(btn.getAttribute("data-goto-view")));
+      });
       bindChartTooltip();
     }
   }
@@ -518,9 +756,25 @@
     const btn = document.getElementById("btn-refresh");
     if (btn) btn.disabled = true;
     try {
-      const resp = await fetch(`./data/forecast_report.json?t=${Date.now()}`, { cache: "no-store" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      state.report = await resp.json();
+      const ts = Date.now();
+      const [repRes, aiRes] = await Promise.allSettled([
+        fetch(`./data/forecast_report.json?t=${ts}`, { cache: "no-store" }),
+        fetch(`./data/ai_commentary.json?t=${ts}`, { cache: "no-store" }),
+      ]);
+      if (repRes.status !== "fulfilled" || !repRes.value.ok) {
+        const status = repRes.status === "fulfilled" ? `HTTP ${repRes.value.status}` : repRes.reason?.message;
+        throw new Error(status || "network error");
+      }
+      state.report = await repRes.value.json();
+      if (aiRes.status === "fulfilled" && aiRes.value.ok) {
+        try {
+          state.ai = await aiRes.value.json();
+        } catch (_) {
+          state.ai = null;
+        }
+      } else {
+        state.ai = null;
+      }
       render();
       if (isManual) {
         showBanner(`Данные перечитаны с сервера: актуальность ${fmtRuDate(state.report.data_as_of)}, расчёт ${fmtUtcToMsk(state.report.generated_at_utc)}.`, "ok");
@@ -542,12 +796,7 @@
   }
 
   document.querySelectorAll("#nav .tab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll("#nav .tab").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.view = btn.getAttribute("data-view");
-      render();
-    });
+    btn.addEventListener("click", () => switchView(btn.getAttribute("data-view")));
   });
 
   document.getElementById("btn-refresh")?.addEventListener("click", () => loadReport(true));

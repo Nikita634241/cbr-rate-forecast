@@ -10,7 +10,7 @@
   <header class="sitebar">
     <div class="sitebar-title">
       <b>Ключевая ставка ЦБ РФ</b>
-      <span>Модель v2 · Автономный прогноз</span>
+      <span>Модель v2 · Автономный прогноз + ИИ-аналитика</span>
     </div>
     <div class="sitebar-actions">
       <button type="button" class="btn btn-primary" id="btn-refresh">Обновить с сервера</button>
@@ -30,6 +30,7 @@
 
       <nav class="tabs" id="nav" aria-label="Навигация">
         <button type="button" class="tab active" data-view="overview">Обзор и траектория</button>
+        <button type="button" class="tab" data-view="ai">ИИ-аналитика и риторика</button>
         <button type="button" class="tab" data-view="table">Таблица прогнозов</button>
         <button type="button" class="tab" data-view="ranges">Диапазоны точности</button>
         <button type="button" class="tab" data-view="sources">Источники и методика</button>
@@ -49,7 +50,7 @@
   </div>
 
   <footer class="footer">
-    Статический отчёт на GitHub Pages · Расчёт выполняется без ИИ по официальным данным cbr.ru и iss.moex.com · Обновление по расписанию (пн/ср/пт)
+    Статический отчёт на GitHub Pages · Числовой прогноз рассчитывается эконометрикой v2 без ИИ по данным cbr.ru и iss.moex.com · ИИ-комментарий и индекс риторики формируются поверх v2 в GitHub Actions (пн/ср/пт)
   </footer>
 
   <div class="chart-tooltip" id="chart-tooltip" role="tooltip" hidden></div>

@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  models: read
 
 concurrency:
   group: update-forecast
@@ -29,14 +30,29 @@ jobs:
       - name: Run autonomous forecast update
         run: python scripts/update_forecast.py
 
+      - name: Generate AI analyst commentary and CBR rhetoric index
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            python scripts/ai_analyst.py --force
+          else
+            python scripts/ai_analyst.py
+          fi
+
       - name: Commit updated forecast
         run: |
-          if git diff --quiet data/forecast_report.json data/live_cache.json.gz; then
+          if git diff --quiet data/forecast_report.json data/live_cache.json.gz data/ai_commentary.json; then
             echo "No changes to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/forecast_report.json data/live_cache.json.gz
+          git add data/forecast_report.json data/live_cache.json.gz data/ai_commentary.json
           git commit -m "Update CBR key rate forecast [skip ci]"
           git push

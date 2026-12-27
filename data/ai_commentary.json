@@ -1,0 +1,60 @@
+{
+  "version": "ai-v1",
+  "status": "pending_ai",
+  "generated_at_utc": "2026-12-27T13:35:02Z",
+  "data_as_of": "2026-12-25",
+  "provider": null,
+  "model": null,
+  "sources": {
+    "latest_pr": {
+      "date": "2026-12-18",
+      "title": "Банк России принял решение сохранить ключевую ставку на уровне 14,00% годовых",
+      "url": "https://www.cbr.ru/press/pr/?file=18122026_133000key.htm"
+    },
+    "prev_pr": {
+      "date": "2026-10-23",
+      "title": "Банк России принял решение сохранить ключевую ставку на уровне 14,00% годовых",
+      "url": "https://www.cbr.ru/press/pr/?file=23102026_133000key.htm"
+    },
+    "latest_summary": {
+      "date": "2026-11-05",
+      "title": "Резюме обсуждения ключевой ставки",
+      "url": "https://www.cbr.ru/dkp/mp_dec/decision_key_rate/summary_key_rate_05112026/",
+      "for_current_pr": false
+    },
+    "warnings": []
+  },
+  "model_snapshot": {
+    "current_kr": 14.0,
+    "data_as_of": "2026-12-25",
+    "next_meeting": "2027-02-12",
+    "m1_pred_kr": 14.0,
+    "m1_raw_shift_pp": 0.08,
+    "m1_probs": {
+      "cut": 24.9,
+      "hold": 58.3,
+      "hike": 16.8
+    },
+    "m2_3m_pred_kr": 14.5,
+    "m2_6m_pred_kr": 14.75,
+    "m3_9m_pred_kr": 17.0,
+    "m3_12m_pred_kr": 17.75,
+    "drivers": {
+      "z025": 13.81,
+      "z1": 14.34,
+      "z5": 16.79,
+      "z10": 17.29,
+      "slope_5_1": 2.45,
+      "ruonia": 13.79,
+      "depo_top10": 13.35,
+      "rgbi": 109.7,
+      "usd": 82.05,
+      "cpi_yoy": 7.29,
+      "cpi_ym": "2026-11",
+      "infl_exp": 13.77,
+      "infl_exp_ym": "2026-12"
+    }
+  },
+  "deltas": [],
+  "analysis": null
+}
