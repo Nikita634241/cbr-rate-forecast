@@ -526,7 +526,6 @@
       const p = e.probs;
       const dirText = e.calendar_no_meeting ? "план. пауза" : `${e["dir3_19_26_%"].toFixed(1)}% / ${e["dir3_24_26_%"].toFixed(1)}%`;
       const msText = e.calendar_no_meeting ? "—" : `${e["move_sign_19_26_%"].toFixed(1)}%`;
-      const exText = e.calendar_no_meeting ? "96.0%*" : `${e["exact_19_26_%"].toFixed(1)}%`;
       const maeText = e.calendar_no_meeting ? "внеплан. риск" : `${e.mae_ex22_pp.toFixed(2)} / ${e.mae_24_26_pp.toFixed(2)}`;
       return `
         <tr${sep}>
@@ -544,7 +543,6 @@
           </td>
           <td class="num">${esc(dirText)}</td>
           <td class="num">${esc(msText)}</td>
-          <td class="num">${esc(exText)}</td>
           <td class="num">${esc(maeText)}</td>
         </tr>`;
     }).join("");
@@ -568,14 +566,13 @@
                 <th>Вероятности (↓ / = / ↑)</th>
                 <th class="num">Напр. 19–26 / 24–26</th>
                 <th class="num">Знак дв.</th>
-                <th class="num">Точно 0</th>
                 <th class="num">MAE ex22 / 24–26</th>
               </tr>
             </thead>
             <tbody>${rows}</tbody>
           </table>
         </div>
-        <p class="card-sub" style="margin-top:10px">* В январе без планового заседания указана вероятность сохранения ставки; риск только внеплановый.</p>
+        <p class="card-sub" style="margin-top:10px">В месяцах без планового заседания (например, в январе) базовый прогноз — плановая пауза; риск изменения ставки только внеплановый.</p>
       </section>`;
   }
 
