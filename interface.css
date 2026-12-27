@@ -517,12 +517,12 @@ tr.group-sep td {
 
 .prob-bar {
   display: flex;
-  width: 130px;
+  width: 164px;
   height: 8px;
   border-radius: 999px;
   overflow: hidden;
   background: var(--surface-alt);
-  margin-bottom: 3px;
+  margin-bottom: 5px;
 }
 
 .prob-cut { background: var(--cut); }
@@ -530,10 +530,40 @@ tr.group-sep td {
 .prob-hike { background: var(--hike); }
 
 .prob-text {
-  font-size: 11.5px;
-  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.prob-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.prob-item-cut { color: var(--cut); }
+.prob-item-hold { color: var(--hold); }
+.prob-item-hike { color: var(--hike); }
+
+.prob-ico {
+  font-size: 9px;
+  line-height: 1;
+}
+
+.prob-ico-eq {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.th-probs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .range-cell strong {
@@ -913,6 +943,79 @@ tr.group-sep td {
   color: var(--warn);
   font-size: 12.5px;
   font-weight: 500;
+}
+
+/* Verification / History tab */
+.seg-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.seg-btn {
+  padding: 5px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.2px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.seg-btn:hover {
+  background: var(--surface-alt);
+  color: var(--text);
+}
+
+.seg-btn.active {
+  background: var(--accent-soft);
+  border-color: #b7d2c4;
+  color: var(--accent);
+}
+
+.bt-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.bt-stat {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.bt-stat span {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.bt-stat strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-miss {
+  background: var(--hike-soft);
+  color: var(--hike);
+}
+
+.hist-empty {
+  padding: 18px 16px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
 }
 
 /* Responsive */

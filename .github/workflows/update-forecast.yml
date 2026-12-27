@@ -47,12 +47,12 @@ jobs:
 
       - name: Commit updated forecast
         run: |
-          if git diff --quiet data/forecast_report.json data/live_cache.json.gz data/ai_commentary.json; then
+          if [ -z "$(git status --porcelain data/forecast_report.json data/live_cache.json.gz data/ai_commentary.json data/forecast_history.json data/backtest_history.json)" ]; then
             echo "No changes to commit."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/forecast_report.json data/live_cache.json.gz data/ai_commentary.json
+          git add data/forecast_report.json data/live_cache.json.gz data/ai_commentary.json data/forecast_history.json data/backtest_history.json
           git commit -m "Update CBR key rate forecast"
           git push

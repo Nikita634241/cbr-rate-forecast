@@ -38,6 +38,8 @@ RU_CA_PEM = os.path.join(PAGES_DIR, "certs", "russian_trusted_ca.pem")
 BASE_GZ = os.path.join(DATA_DIR, "history_base_2013_2026.json.gz")
 LIVE_GZ = os.path.join(DATA_DIR, "live_cache.json.gz")
 OUT_REPORT = os.path.join(DATA_DIR, "forecast_report.json")
+OUT_HISTORY = os.path.join(DATA_DIR, "forecast_history.json")
+OUT_BACKTEST = os.path.join(DATA_DIR, "backtest_history.json")
 
 MEET_MONTHS = {2, 3, 4, 6, 7, 9, 10, 12}
 NS_XLSX = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -542,6 +544,15 @@ def eval_metrics(y_true, y_pred, mask=None, shock_mask=None):
 
     ys = [round(b * 4.0) / 4.0 for b in yp]
     n = len(yt)
+    if n == 0:
+        return {
+            "n": 0, "mae": 0.0, "rmse": 0.0, "mae_ex22": 0.0,
+            "exact": 0.0, "hit_025": 0.0, "hit_05": 0.0,
+            "hit_10": 0.0, "hit_20": 0.0,
+            "dir3": 0.0, "dir3_ex22": 0.0,
+            "move_sign": 0.0, "move_sign_ex22": 0.0,
+            "n_moves": 0, "blunders": 0, "q80_band": 0.0,
+        }
     ae = [abs(a - b) for a, b in zip(yt, yp)]
     ae_s = [abs(a - b) for a, b in zip(yt, ys)]
     mae = sum(ae) / n
@@ -647,7 +658,8 @@ def _nested_radii(abs_errs, levels=(0.50, 0.75, 0.90)):
 
 
 def build_confidence_ranges(
-    pred_kr, y_true, y_pred, mask_24, shock_mask, levels=(0.50, 0.75, 0.90), floor_kr=4.0
+    pred_kr, y_true, y_pred, mask_24, shock_mask,
+    levels=(0.50, 0.75, 0.90), floor_kr=4.0, return_loo=False,
 ):
     abs_err_all = [abs(a - b) for a, b in zip(y_true, y_pred)]
     n_all = len(abs_err_all)
@@ -704,7 +716,216 @@ def build_confidence_ranges(
             "accuracy_all_%": round(100.0 * hit_all / n_all, 1),
             "accuracy_24_26_%": round(100.0 * hit_24 / len(idx_24), 1) if idx_24 else 0.0,
         })
+    if return_loo:
+        return ranges, loo_radii_by_orig
     return ranges
+
+
+def _build_backtest_rows(eval_meta, y_true, yp, is_sh, ranges, loo_radii):
+    rows = []
+    live_main_rad = ranges[1]["radius_pp"]
+    for i, meta in enumerate(eval_meta):
+        kr_b = meta["kr_before"]
+        pred_shift = yp[i]
+        act_shift = y_true[i]
+        pred_kr = round(kr_b + pred_shift, 2)
+        act_kr = round(kr_b + act_shift, 2)
+        err = round(pred_shift - act_shift, 2)
+        abs_err = round(abs(pred_shift - act_shift), 2)
+        main_rad = loo_radii[i][1] if i in loo_radii else live_main_rad
+        rows.append({
+            "target": meta["target"],
+            "as_of": meta["as_of"],
+            "kr_before": kr_b,
+            "pred_kr": pred_kr,
+            "actual_kr": act_kr,
+            "pred_shift": round(pred_shift, 2),
+            "actual_shift": round(act_shift, 2),
+            "error_pp": err,
+            "abs_error_pp": abs_err,
+            "dir_hit": bool(to_class(pred_shift) == to_class(act_shift)),
+            "main_low_kr": round(max(4.0, pred_kr - main_rad), 2),
+            "main_high_kr": round(pred_kr + main_rad, 2),
+            "in_main_band": bool(abs(pred_shift - act_shift) <= main_rad + 1e-6),
+            "is_shock22": bool(is_sh[i]),
+        })
+    rows.reverse()
+    return rows
+
+
+def build_live_snapshot(report):
+    by_code = {e["horizon_code"]: e for e in report.get("entries", [])}
+    active_m1 = report.get("active_m1_code") or "M1_30d"
+    wanted = [active_m1, "M2_1m", "M2_2m", "M2_3m", "M2_4m", "M2_5m", "M2_6m", "M3_9m", "M3_12m"]
+    preds = []
+    for code in wanted:
+        e = by_code.get(code)
+        if not e:
+            continue
+        rgs = e.get("ranges") or []
+        main_rg = rgs[1] if len(rgs) > 1 else {"low_kr": e["pred_kr"], "high_kr": e["pred_kr"]}
+        wide_rg = rgs[2] if len(rgs) > 2 else main_rg
+        preds.append({
+            "horizon_code": e["horizon_code"],
+            "kind": "meeting" if e.get("model") == "M1" else "month",
+            "target": e["target"],
+            "pred_kr": e["pred_kr"],
+            "shift_pp": e["shift_pp"],
+            "probs": dict(e.get("probs") or {}),
+            "main_low_kr": main_rg["low_kr"],
+            "main_high_kr": main_rg["high_kr"],
+            "wide_low_kr": wide_rg["low_kr"],
+            "wide_high_kr": wide_rg["high_kr"],
+            "has_meeting": bool(e.get("has_meeting", True)),
+            "anchored_to_m1": bool(e.get("anchored_to_m1", False)),
+            "calendar_carry_forward": bool(e.get("calendar_carry_forward", False)),
+            "is_calendar_assumption": bool(e.get("is_calendar_assumption", False)),
+            "status": "pending",
+            "actual_kr": None,
+            "actual_shift_pp": None,
+            "error_pp": None,
+            "abs_error_pp": None,
+            "dir_hit": None,
+            "in_main_band": None,
+            "in_wide_band": None,
+            "resolved_on": None,
+        })
+    return {
+        "data_as_of": report["data_as_of"],
+        "recorded_at_utc": report["generated_at_utc"],
+        "version": report.get("version", "v3"),
+        "current_kr": report["current_kr"],
+        "next_meeting": report["next_meeting"],
+        "days_to_meeting": report.get("days_to_meeting"),
+        "active_m1_code": active_m1,
+        "predictions": preds,
+    }
+
+
+def _agg_journal_stats(items):
+    n = len(items)
+    if n == 0:
+        return {
+            "count": 0,
+            "mae_pp": None,
+            "dir_hit_%": None,
+            "in_main_band_%": None,
+            "in_wide_band_%": None,
+        }
+    return {
+        "count": n,
+        "mae_pp": round(sum(x["abs_error_pp"] for x in items) / n, 2),
+        "dir_hit_%": round(100.0 * sum(1 for x in items if x["dir_hit"]) / n, 1),
+        "in_main_band_%": round(100.0 * sum(1 for x in items if x["in_main_band"]) / n, 1),
+        "in_wide_band_%": round(100.0 * sum(1 for x in items if x["in_wide_band"]) / n, 1),
+    }
+
+
+def resolve_forecast_history(history_obj, daily, live_date):
+    snapshots = []
+    all_resolved = []
+    all_pending = []
+    latest_by_target = {}
+    due_dates = []
+    kr_s = daily["kr"]
+    kr_last_date = kr_s.dates[-1]
+
+    for raw_snap in (history_obj.get("snapshots") or []):
+        snap = dict(raw_snap)
+        snap_kr = float(snap["current_kr"])
+        snap_date = snap.get("data_as_of", "")
+        new_preds = []
+        for raw_p in (snap.get("predictions") or []):
+            p = dict(raw_p)
+            kind = p.get("kind")
+            tgt = p.get("target")
+            actual = None
+            is_due = False
+            if kind == "meeting" and tgt:
+                if tgt < live_date and kr_last_date >= add_days(tgt, 3):
+                    is_due = True
+                    actual = round(kr_after_meeting(kr_s, tgt), 2)
+                else:
+                    due_dates.append(tgt)
+            elif kind == "month" and tgt:
+                me = month_end(tgt)
+                if me <= live_date:
+                    is_due = True
+                    actual = round(kr_s.at_or_before(me), 2)
+                else:
+                    due_dates.append(me)
+
+            if is_due and actual is not None:
+                act_shift = round(actual - snap_kr, 2)
+                err = round(float(p["pred_kr"]) - actual, 2)
+                p["status"] = "resolved"
+                p["actual_kr"] = actual
+                p["actual_shift_pp"] = act_shift
+                p["error_pp"] = err
+                p["abs_error_pp"] = round(abs(err), 2)
+                p["dir_hit"] = bool(to_class(float(p["shift_pp"])) == to_class(act_shift))
+                p["in_main_band"] = bool(float(p["main_low_kr"]) <= actual + 1e-6 and actual <= float(p["main_high_kr"]) + 1e-6)
+                p["in_wide_band"] = bool(float(p["wide_low_kr"]) <= actual + 1e-6 and actual <= float(p["wide_high_kr"]) + 1e-6)
+                if not p.get("resolved_on"):
+                    p["resolved_on"] = live_date
+                all_resolved.append(p)
+                key = (p.get("horizon_code"), tgt)
+                prev_pair = latest_by_target.get(key)
+                if prev_pair is None or snap_date >= prev_pair[0]:
+                    latest_by_target[key] = (snap_date, p)
+            else:
+                p["status"] = "pending"
+                p["actual_kr"] = None
+                p["actual_shift_pp"] = None
+                p["error_pp"] = None
+                p["abs_error_pp"] = None
+                p["dir_hit"] = None
+                p["in_main_band"] = None
+                p["in_wide_band"] = None
+                p["resolved_on"] = None
+                all_pending.append(p)
+            new_preds.append(p)
+        snap["predictions"] = new_preds
+        snapshots.append(snap)
+
+    snapshots.sort(key=lambda s: s.get("data_as_of", ""), reverse=True)
+    snap_dates = [s.get("data_as_of") for s in snapshots if s.get("data_as_of")]
+    unique_resolved = [pair[1] for pair in latest_by_target.values()]
+
+    return {
+        "version": "hist-v1",
+        "updated_at_utc": history_obj.get("updated_at_utc"),
+        "resolved_as_of": live_date,
+        "summary": {
+            "snapshots_count": len(snapshots),
+            "first_snapshot_date": min(snap_dates) if snap_dates else None,
+            "last_snapshot_date": max(snap_dates) if snap_dates else None,
+            "total_predictions": len(all_resolved) + len(all_pending),
+            "resolved_predictions": len(all_resolved),
+            "pending_predictions": len(all_pending),
+            "next_due_date": min(due_dates) if due_dates else None,
+            "overall_resolved": _agg_journal_stats(all_resolved),
+            "unique_targets_resolved": _agg_journal_stats(unique_resolved),
+        },
+        "snapshots": snapshots,
+    }
+
+
+def update_forecast_history(existing_history, report, daily, live_date, max_snapshots=500):
+    existing_snaps = list((existing_history or {}).get("snapshots") or [])
+    new_snap = build_live_snapshot(report)
+    kept = [s for s in existing_snaps if s.get("data_as_of") != new_snap["data_as_of"]]
+    kept.append(new_snap)
+    kept.sort(key=lambda s: s.get("data_as_of", ""), reverse=True)
+    kept = kept[:max_snapshots]
+    obj = {
+        "version": "hist-v1",
+        "updated_at_utc": report["generated_at_utc"],
+        "snapshots": kept,
+    }
+    resolved = resolve_forecast_history(obj, daily, live_date)
+    check_finite(resolved, "forecast_history")
+    return resolved
 
 
 def check_finite(obj, path="root"):
@@ -1804,7 +2025,10 @@ def _m3_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
     }
 
 
-def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources, live_ffill_note=None):
+def compute_report(
+    daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
+    live_ffill_note=None, return_backtest=False,
+):
     completed_meetings = [
         m for m in all_meetings
         if m < live_date and daily["kr"].dates[-1] >= add_days(m, 3)
@@ -1842,6 +2066,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
         raise RuntimeError(f"Failed to build M1 live features on {live_date}")
 
     m1_raw_shifts = []
+    bt_horizons = {}
     for lead_days, key, label in LEADS:
         rows = []
         for mi, md in enumerate(completed_meetings):
@@ -1854,7 +2079,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             rows.append(feat)
 
         eval_rows = [r for r in rows if r["m_date"] >= "2019-06-01"]
-        y_true, is24, is_sh, yp = [], [], [], []
+        y_true, is24, is_sh, yp, eval_meta = [], [], [], [], []
         for r in eval_rows:
             tr = [x for x in rows if x["m_date"] < r["t_date"]]
             out = _m1_fit_and_predict(tr, r)
@@ -1862,12 +2087,26 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             is24.append(r["m_date"] >= "2024-01-01")
             is_sh.append(r["is_shock22"])
             yp.append(out["champ"])
+            if key == "7d":
+                eval_meta.append({
+                    "target": r["m_date"],
+                    "as_of": r["t_date"],
+                    "kr_before": round(r["kr"], 2),
+                })
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
         live_out = _m1_fit_and_predict(rows, live_feat)
         pred_kr = round(live_feat["kr"] + live_out["champ"], 2)
-        ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
+        if key == "7d":
+            ranges, loo_r = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh, return_loo=True)
+            bt_horizons["M1_7d"] = {
+                "horizon_code": "M1_7d",
+                "label": "За 7 дн. до заседания",
+                "rows": _build_backtest_rows(eval_meta, y_true, yp, is_sh, ranges, loo_r),
+            }
+        else:
+            ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
         m1_raw_shifts.append(round(live_out["ens_raw"], 2))
         entries.append({
             "period": f"{label} → {fmt_ru_date(next_meeting)}",
@@ -1998,7 +2237,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
     next_meeting_ym = next_meeting[:7]
     for h in [1, 2, 3, 4, 5, 6]:
         shock_yms = {f["ym"] for f, _ in samples_by_h[h] if f["idx"] < feb22_idx <= f["idx"] + h}
-        y_true, is24, is_sh, yp = [], [], [], []
+        y_true, is24, is_sh, yp, bt_meta = [], [], [], [], []
         for f, dy in samples_by_h[h]:
             if f["ym"] < "2019-06" or f["ym"] not in reconciled_by_ym:
                 continue
@@ -2009,6 +2248,12 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             is24.append(f["ym"] >= "2024-01")
             is_sh.append(f["ym"] in shock_yms)
             yp.append(round_cbr(reconciled_by_ym[f["ym"]][h], dz=0.20 if h == 1 else 0.15))
+            if h in (3, 6):
+                bt_meta.append({
+                    "target": ym_by_idx[f["idx"] + h],
+                    "as_of": f["ym"],
+                    "kr_before": round(f["kr"], 2),
+                })
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
@@ -2016,6 +2261,14 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
         live_raw = reconciled_by_ym[live_ym][h]
         live_step = round_cbr(live_raw, dz=0.20 if h == 1 else 0.15)
         unanchored_pred_kr = round(f_now["kr"] + live_step, 2)
+        bt_ranges = None
+        if h in (3, 6):
+            bt_ranges, bt_loo_r = build_confidence_ranges(unanchored_pred_kr, y_true, yp, is24, is_sh, return_loo=True)
+            bt_horizons[f"M2_{h}m"] = {
+                "horizon_code": f"M2_{h}m",
+                "label": f"+{h} мес.",
+                "rows": _build_backtest_rows(bt_meta, y_true, yp, is_sh, bt_ranges, bt_loo_r),
+            }
         target_ym = shift_ym(f_now["ym"], h)
         has_meeting = _has_meeting_ym(target_ym)
         anchored_to_m1 = False
@@ -2088,7 +2341,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             d_eff = live_step
             pred_kr = round(f_now["kr"] + d_eff, 2)
             probs_eff = _round_probs_100(_probs_from_residuals(live_raw, errs_ex22, band=0.125, sigma=0.25))
-            ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
+            ranges = bt_ranges if bt_ranges is not None else build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
             no_meet = False
 
         meet_tag = " (заседание)" if has_meeting else " (нет заседания)"
@@ -2127,7 +2380,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
 
     for h in [9, 12]:
         shock_yms = {f["ym"] for f, _ in samples_by_h[h] if f["idx"] < feb22_idx <= f["idx"] + h}
-        y_true, is24, is_sh, yp = [], [], [], []
+        y_true, is24, is_sh, yp, bt_meta = [], [], [], [], []
         for f, dy in samples_by_h[h]:
             if f["ym"] < "2019-06" or f["ym"] not in reconciled_by_ym:
                 continue
@@ -2138,6 +2391,12 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             is24.append(f["ym"] >= "2024-01")
             is_sh.append(f["ym"] in shock_yms)
             yp.append(round_cbr(reconciled_by_ym[f["ym"]][h], dz=0.15))
+            if h == 12:
+                bt_meta.append({
+                    "target": ym_by_idx[f["idx"] + h],
+                    "as_of": f["ym"],
+                    "kr_before": round(f["kr"], 2),
+                })
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
@@ -2148,7 +2407,15 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
         has_m = _has_meeting_ym(target_ym)
         meet_tag = " (заседание)" if has_m else " (нет заседания)"
         pred_kr = round(f_now["kr"] + live_step, 2)
-        ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
+        if h == 12:
+            ranges, bt_loo_r = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh, return_loo=True)
+            bt_horizons["M3_12m"] = {
+                "horizon_code": "M3_12m",
+                "label": "+12 мес.",
+                "rows": _build_backtest_rows(bt_meta, y_true, yp, is_sh, ranges, bt_loo_r),
+            }
+        else:
+            ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
         entries.append({
             "period": f"+{h} мес. ({target_ym}){meet_tag}",
             "horizon_code": f"M3_{h}m",
@@ -2231,6 +2498,16 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
         "sources": sources,
     }
     check_finite(report, "forecast_report")
+    if return_backtest:
+        bt_obj = {
+            "version": "bt-v1",
+            "kind": "walk_forward_backtest",
+            "generated_at_utc": report["generated_at_utc"],
+            "data_as_of": live_date,
+            "horizons": bt_horizons,
+        }
+        check_finite(bt_obj, "backtest_history")
+        return report, bt_obj
     return report
 
 
@@ -2240,6 +2517,7 @@ def main():
     parser.add_argument("--offline", action="store_true", help="Не выполнять HTTP-запросы, использовать локальный кэш.")
     parser.add_argument("--as-of", type=str, default=None, help="Ограничить данные датой YYYY-MM-DD.")
     parser.add_argument("--quiet", action="store_true", help="Краткий вывод.")
+    parser.add_argument("--update-journal", action="store_true", help="Принудительно обновить журнал forecast_history.json.")
     args = parser.parse_args()
 
     if not os.path.exists(BASE_GZ):
@@ -2259,23 +2537,44 @@ def main():
     daily, wrows, mb_yoy, all_meetings, live_date = build_merged_bundles(
         base, live_cache, as_of_limit=args.as_of, offline=args.offline
     )
-    report = compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources)
+    report, backtest_obj = compute_report(
+        daily, wrows, mb_yoy, all_meetings, live_date, mode, sources, return_backtest=True
+    )
 
     os.makedirs(DATA_DIR, exist_ok=True)
     with open(OUT_REPORT, "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
+    with open(OUT_BACKTEST, "w", encoding="utf-8") as f:
+        json.dump(backtest_obj, f, ensure_ascii=False, indent=2)
+
+    journal_updated = False
+    if (mode == "live" and args.as_of is None) or args.update_journal:
+        existing_hist = None
+        if os.path.exists(OUT_HISTORY):
+            try:
+                with open(OUT_HISTORY, "r", encoding="utf-8") as f:
+                    existing_hist = json.load(f)
+            except Exception:
+                existing_hist = None
+        hist_obj = update_forecast_history(existing_hist, report, daily, live_date)
+        with open(OUT_HISTORY, "w", encoding="utf-8") as f:
+            json.dump(hist_obj, f, ensure_ascii=False, indent=2)
+        journal_updated = True
 
     if not args.quiet:
         ok_n = sum(1 for s in sources if s["status"] == "ok")
         print(
             f"[update_forecast] mode={mode} | as_of={report['data_as_of']} | "
             f"kr={report['current_kr']:.2f}% | next={report['next_meeting']} | "
-            f"sources_ok={ok_n}/{len(sources)}"
+            f"sources_ok={ok_n}/{len(sources)} | journal={'updated' if journal_updated else 'skipped'}"
         )
         for e in report["entries"]:
             rgs = " | ".join(f"{r['tier'][0]}:{r['low_kr']:.2f}-{r['high_kr']:.2f}" for r in e["ranges"])
             print(f"  {e['horizon_code']:7s}: {e['pred_kr']:5.2f}% ({e['shift_pp']:+5.2f}) | {rgs}")
         print(f"Saved: {OUT_REPORT}")
+        print(f"Saved: {OUT_BACKTEST}")
+        if journal_updated:
+            print(f"Saved: {OUT_HISTORY}")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@
 - **ИИ-слой аналитики и риторики ЦБ** (`scripts/ai_analyst.py` через Google Gemini API по секрету `GEMINI_API_KEY`) работает отдельно поверх готовых цифр v3 и не меняет прогноз.
 - **Чистая стандартная библиотека Python** (не требует `pip install`).
 - **Обновление по расписанию** в GitHub Actions (пн, ср, пт в 09:45 МСК) + ручной запуск `Run workflow`.
-- **Чистый статический сайт** (`index.html`, `interface.css`, `app.js`, `data/forecast_report.json`, `data/ai_commentary.json`).
+- **Чистый статический сайт** (`index.html`, `interface.css`, `app.js`, `data/forecast_report.json`, `data/ai_commentary.json`, `data/forecast_history.json`, `data/backtest_history.json`).
+- **Журнал прогнозов и автосверка с фактом** (`data/forecast_history.json` сохраняет каждый опубликованный прогноз и автоматически сверяет его с решением ЦБ после наступления даты; `data/backtest_history.json` хранит вневыборочную проверку Walk-Forward за 2019–2026 гг.).
 
 ---
 

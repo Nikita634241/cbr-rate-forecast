@@ -5,8 +5,13 @@
   const state = {
     report: null,
     ai: null,
+    history: null,
+    backtest: null,
     view: "overview",
     bands: { narrow: true, main: true, wide: true },
+    histFilter: "all",
+    btHorizon: "M1_7d",
+    btPeriod: "24_26",
   };
   let chartTooltipCleanup = null;
   let loadSeq = 0;
@@ -61,8 +66,8 @@
   }
 
   function shiftLabel(shift) {
-    if (shift > 0.01) return `↑ ${fmtSigned(shift)} п.п.`;
-    if (shift < -0.01) return `↓ ${fmtSigned(shift)} п.п.`;
+    if (shift > 0.01) return `▲ ${fmtSigned(shift)} п.п.`;
+    if (shift < -0.01) return `▼ ${fmtSigned(shift)} п.п.`;
     return "= 0.00 п.п.";
   }
 
@@ -460,8 +465,8 @@
         ? `<span style="font-size:11.5px;color:var(--warn)">До заседания ${r.days_to_meeting} дн. · применён 30-дн. вариант модели</span>`
         : "";
       const probTitle = isNextMeeting
-        ? `Решение ЦБ: ↓${Number(p.cut || 0).toFixed(1)}% · =${Number(p.hold || 0).toFixed(1)}% · ↑${Number(p.hike || 0).toFixed(1)}% · точность направления (без 2022): ${dirEx.toFixed(1)}%`
-        : `К текущим ${fmtPct(r.current_kr)}: ↓${Number(p.cut || 0).toFixed(1)}% · =${Number(p.hold || 0).toFixed(1)}% · ↑${Number(p.hike || 0).toFixed(1)}% · точность направления (без 2022): ${dirEx.toFixed(1)}%`;
+        ? `Решение ЦБ: ▼ ${Number(p.cut || 0).toFixed(1)}% · = ${Number(p.hold || 0).toFixed(1)}% · ▲ ${Number(p.hike || 0).toFixed(1)}% · точность направления (без 2022): ${dirEx.toFixed(1)}%`
+        : `К текущим ${fmtPct(r.current_kr)}: ▼ ${Number(p.cut || 0).toFixed(1)}% · = ${Number(p.hold || 0).toFixed(1)}% · ▲ ${Number(p.hike || 0).toFixed(1)}% · точность направления (без 2022): ${dirEx.toFixed(1)}%`;
       return `
         <article class="kpi-card">
           <div class="kpi-top">
@@ -673,7 +678,11 @@
             <span class="prob-hold" style="width:${p.hold}%"></span>
             <span class="prob-hike" style="width:${p.hike}%"></span>
           </div>
-          <div class="prob-text">↓${p.cut.toFixed(1)}% · =${p.hold.toFixed(1)}% · ↑${p.hike.toFixed(1)}%</div>
+          <div class="prob-text">
+            <span class="prob-item prob-item-cut"><span class="prob-ico" aria-hidden="true">▼</span>${p.cut.toFixed(1)}%</span>
+            <span class="prob-item prob-item-hold"><span class="prob-ico-eq" aria-hidden="true">=</span>${p.hold.toFixed(1)}%</span>
+            <span class="prob-item prob-item-hike"><span class="prob-ico" aria-hidden="true">▲</span>${p.hike.toFixed(1)}%</span>
+          </div>
         </td>
         <td class="num" title="${esc(dirTitle)}">${esc(dirText)}</td>
         <td class="num" title="${esc(maeTitle)}">${esc(maeText)}</td>
@@ -690,7 +699,7 @@
           <th>Горизонт</th>
           <th class="num">Прогноз</th>
           <th class="num">Сдвиг</th>
-          <th>Вероятность к ${esc(curKrTxt)} (↓ / = / ↑)</th>
+          <th><span class="th-probs">Вероятность к ${esc(curKrTxt)} (<span class="prob-item-cut">▼</span> / <span class="prob-item-hold">=</span> / <span class="prob-item-hike">▲</span>)</span></th>
           <th class="num">Точность напр.</th>
           <th class="num">Ср. ошибка</th>
         </tr>
@@ -801,6 +810,305 @@
       </section>`;
   }
 
+  function buildBacktestSvgChart(rowsAsc) {
+    if (!rowsAsc.length) {
+      return '<p class="card-sub">Нет данных для построения графика.</p>';
+    }
+    let yMin = Math.min(...rowsAsc.map((r) => Math.min(r.pred_kr, r.actual_kr, r.main_low_kr)));
+    let yMax = Math.max(...rowsAsc.map((r) => Math.max(r.pred_kr, r.actual_kr, r.main_high_kr)));
+    yMin = Math.max(2, Math.floor((yMin - 0.8) / 2) * 2);
+    yMax = Math.ceil((yMax + 0.8) / 2) * 2;
+
+    const W = 900, H = 290;
+    const pad = { l: 48, r: 22, t: 18, b: 36 };
+    const n = rowsAsc.length;
+    const xOf = (i) => pad.l + (n === 1 ? 0.5 : i / (n - 1)) * (W - pad.l - pad.r);
+    const yOf = (v) => pad.t + ((yMax - v) / Math.max(yMax - yMin, 1)) * (H - pad.t - pad.b);
+
+    const step = (yMax - yMin) > 12 ? 3 : 2;
+    let gridSvg = "";
+    for (let yv = yMin; yv <= yMax; yv += step) {
+      const yy = yOf(yv).toFixed(1);
+      gridSvg += `<line x1="${pad.l}" y1="${yy}" x2="${W - pad.r}" y2="${yy}" stroke="#e4e8e3" stroke-width="1"/>`;
+      gridSvg += `<text x="${pad.l - 8}" y="${(Number(yy) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#637068">${yv}%</text>`;
+    }
+
+    const tickEvery = Math.max(1, Math.ceil(n / 8));
+    let xTicks = "";
+    rowsAsc.forEach((r, i) => {
+      if (i === 0 || i === n - 1 || i % tickEvery === 0) {
+        const xx = xOf(i).toFixed(1);
+        const lbl = r.target.length === 10 ? r.target.slice(0, 7) : r.target;
+        xTicks += `<text x="${xx}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#637068">${esc(lbl)}</text>`;
+      }
+    });
+
+    const upper = rowsAsc.map((r, i) => `${xOf(i).toFixed(1)},${yOf(r.main_high_kr).toFixed(1)}`).join(" ");
+    const lower = [...rowsAsc].reverse().map((r, ri) => `${xOf(n - 1 - ri).toFixed(1)},${yOf(r.main_low_kr).toFixed(1)}`).join(" ");
+    const bandSvg = `<polygon points="${upper} ${lower}" fill="rgba(30,77,64,0.13)" stroke="none"/>`;
+    const actPath = rowsAsc.map((r, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(r.actual_kr).toFixed(1)}`).join(" ");
+    const predPath = rowsAsc.map((r, i) => `${i === 0 ? "M" : "L"}${xOf(i).toFixed(1)},${yOf(r.pred_kr).toFixed(1)}`).join(" ");
+
+    const dots = rowsAsc.map((r, i) => {
+      const cx = xOf(i).toFixed(1);
+      const cyAct = yOf(r.actual_kr).toFixed(1);
+      const cyPred = yOf(r.pred_kr).toFixed(1);
+      const lbl = `${fmtDateOrYm(r.target)}: прогноз ${fmtPct(r.pred_kr)}, факт ${fmtPct(r.actual_kr)}`;
+      return `
+        <circle class="pt" tabindex="0" role="button" aria-label="${esc(lbl)}" cx="${cx}" cy="${cyAct}" r="3.4" fill="#1e4d40"
+          data-tip-kind="bt" data-bt-target="${esc(fmtDateOrYm(r.target))}" data-bt-asof="${esc(fmtDateOrYm(r.as_of))}"
+          data-bt-pred="${r.pred_kr.toFixed(2)}" data-bt-act="${r.actual_kr.toFixed(2)}"
+          data-bt-err="${fmtSigned(r.error_pp)}" data-bt-band="${r.in_main_band ? "1" : "0"}"
+          data-bt-dir="${r.dir_hit ? "1" : "0"}" data-bt-shock="${r.is_shock22 ? "1" : "0"}"/>
+        <circle class="pt" tabindex="-1" cx="${cx}" cy="${cyPred}" r="3.6" fill="#fff" stroke="#b85d3b" stroke-width="1.8"
+          data-tip-kind="bt" data-bt-target="${esc(fmtDateOrYm(r.target))}" data-bt-asof="${esc(fmtDateOrYm(r.as_of))}"
+          data-bt-pred="${r.pred_kr.toFixed(2)}" data-bt-act="${r.actual_kr.toFixed(2)}"
+          data-bt-err="${fmtSigned(r.error_pp)}" data-bt-band="${r.in_main_band ? "1" : "0"}"
+          data-bt-dir="${r.dir_hit ? "1" : "0"}" data-bt-shock="${r.is_shock22 ? "1" : "0"}"/>`;
+    }).join("");
+
+    return `
+      <svg class="chart-svg" viewBox="0 0 ${W} ${H}" aria-label="Сравнение прогнозов модели и факта ЦБ">
+        ${gridSvg}
+        ${bandSvg}
+        <path d="${actPath}" fill="none" stroke="#1e4d40" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="${predPath}" fill="none" stroke="#b85d3b" stroke-width="2.1" stroke-dasharray="5 4" stroke-linejoin="round"/>
+        ${dots}
+        ${xTicks}
+      </svg>`;
+  }
+
+  function formatJournalHorizon(p) {
+    if (p.kind === "meeting") {
+      return `<strong>Ближ. заседание</strong> · ${esc(fmtRuDate(p.target))}`;
+    }
+    const m = (p.horizon_code || "").match(/^M[23]_(\d+)m$/);
+    const monthsTxt = m ? `+${m[1]} мес.` : p.horizon_code;
+    let tag = "";
+    if (p.calendar_carry_forward) tag = `<span class="muted-tag">перенос</span>`;
+    else if (p.has_meeting === false) tag = `<span class="muted-tag">нет заседания</span>`;
+    else if (p.anchored_to_m1) tag = `<span class="muted-tag">= ближ. засед.</span>`;
+    return `<strong>${esc(monthsTxt)}</strong> · ${esc(fmtYmRu(p.target))}${tag}`;
+  }
+
+  function renderHistoryTab() {
+    const h = state.history;
+    const bt = state.backtest;
+
+    // --- Section 1: Live published forecast journal ---
+    let journalHtml = "";
+    if (!h || !h.summary) {
+      journalHtml = `
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Журнал опубликованных прогнозов</h2>
+              <p class="card-sub">Каждый запуск сохраняет прогноз и автоматически сверяет его с фактом ЦБ после наступления даты.</p>
+            </div>
+          </div>
+          <div class="hist-empty">Журнал ещё не сформирован — он появится автоматически после ближайшего обновления (пн, ср, пт в 09:45 МСК).</div>
+        </section>`;
+    } else {
+      const s = h.summary;
+      const st = s.unique_targets_resolved?.count > 0 ? s.unique_targets_resolved : s.overall_resolved;
+      const kpiResolvedSub = st && st.count > 0
+        ? `<span>Ср. ошибка: <strong>${st.mae_pp.toFixed(2)} п.п.</strong></span><span>В коридоре: <strong>${st["in_main_band_%"].toFixed(1)}%</strong> · Напр.: <strong>${st["dir_hit_%"].toFixed(1)}%</strong></span>`
+        : `<span>Первая проверка после <strong>${esc(fmtRuDate(s.next_due_date))}</strong></span><span>Сверка происходит автоматически</span>`;
+
+      const flatRows = [];
+      (h.snapshots || []).forEach((snap) => {
+        (snap.predictions || []).forEach((p) => {
+          flatRows.push({ snap, p });
+        });
+      });
+      const filtered = flatRows.filter(({ p }) => {
+        if (state.histFilter === "meeting") return p.kind === "meeting";
+        if (state.histFilter === "key_months") return ["M2_3m", "M2_6m", "M3_12m"].includes(p.horizon_code);
+        if (state.histFilter === "resolved") return p.status === "resolved";
+        return true;
+      });
+
+      const tbodyHtml = filtered.length
+        ? filtered.map(({ snap, p }) => {
+          const isRes = p.status === "resolved";
+          const factCell = isRes
+            ? `<strong>${fmtPct(p.actual_kr)}</strong><br><small style="color:var(--muted)">ошибка ${fmtSigned(p.error_pp)} п.п.</small>`
+            : `<span style="color:var(--muted)">—</span>`;
+          let statusCell = "";
+          if (!isRes) {
+            statusCell = `<span class="badge badge-hold">Ожидает ${esc(fmtDateOrYm(p.target))}</span>`;
+          } else if (p.in_main_band && p.dir_hit) {
+            statusCell = `<span class="badge badge-ok">В коридоре · Напр. ✓</span>`;
+          } else if (p.in_main_band) {
+            statusCell = `<span class="badge badge-ok">В коридоре</span>`;
+          } else if (p.dir_hit) {
+            statusCell = `<span class="badge badge-warn">Напр. ✓ · вне коридора</span>`;
+          } else {
+            statusCell = `<span class="badge badge-miss">Отклонение</span>`;
+          }
+          return `
+            <tr>
+              <td class="num">${esc(fmtRuDate(snap.data_as_of))}</td>
+              <td>${formatJournalHorizon(p)}</td>
+              <td class="num">${fmtPct(snap.current_kr)}</td>
+              <td class="num"><strong>${fmtPct(p.pred_kr)}</strong><br><small style="color:var(--muted)">${fmtPct(p.main_low_kr)}–${fmtPct(p.main_high_kr)}</small></td>
+              <td class="num">${factCell}</td>
+              <td>${statusCell}</td>
+            </tr>`;
+        }).join("")
+        : `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:20px">${state.histFilter === "resolved" ? "Исполненных прогнозов пока нет — первая проверка после наступления ближайшего горизонта." : "Нет записей для выбранного фильтра."}</td></tr>`;
+
+      const fBtn = (id, label) => `<button type="button" class="seg-btn ${state.histFilter === id ? "active" : ""}" data-hist-filter="${id}">${label}</button>`;
+      journalHtml = `
+        <section class="kpi-grid">
+          <article class="kpi-card">
+            <div class="kpi-top"><span class="kpi-label">Сохранено снимков</span></div>
+            <div class="kpi-value"><span class="kpi-num">${s.snapshots_count}</span></div>
+            <div class="kpi-foot">
+              <span>Первый снимок: <strong>${esc(fmtRuDate(s.first_snapshot_date))}</strong></span>
+              <span>Пополнение: пн, ср, пт в 09:45 МСК</span>
+            </div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-top"><span class="kpi-label">Исполнилось прогнозов</span></div>
+            <div class="kpi-value"><span class="kpi-num">${s.resolved_predictions}</span></div>
+            <div class="kpi-foot">${kpiResolvedSub}</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-top"><span class="kpi-label">Ожидают проверки</span></div>
+            <div class="kpi-value"><span class="kpi-num">${s.pending_predictions}</span></div>
+            <div class="kpi-foot">
+              <span>Ближайшая дата: <strong>${esc(fmtRuDate(s.next_due_date))}</strong></span>
+              <span>Сверка по официальной КС cbr.ru</span>
+            </div>
+          </article>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Журнал опубликованных прогнозов (в реальном времени)</h2>
+              <p class="card-sub">Зафиксированные прогнозы не переписываются задним числом: после даты заседания или конца месяца автоматически подставляется факт ЦБ.</p>
+            </div>
+            <div class="seg-controls">
+              ${fBtn("all", "Все")}
+              ${fBtn("meeting", "Ближ. заседание")}
+              ${fBtn("key_months", "+3 / +6 / +12 мес.")}
+              ${fBtn("resolved", "Исполненные")}
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="num">Дата снимка</th>
+                  <th>Горизонт и цель</th>
+                  <th class="num">Ставка до</th>
+                  <th class="num">Прогноз (коридор)</th>
+                  <th class="num">Факт ЦБ</th>
+                  <th>Итог</th>
+                </tr>
+              </thead>
+              <tbody>${tbodyHtml}</tbody>
+            </table>
+          </div>
+        </section>`;
+    }
+
+    // --- Section 2: Walk-Forward historical verification (2019–2026) ---
+    let btHtml = "";
+    if (!bt || !bt.horizons) {
+      btHtml = `
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Проверка на реальных заседаниях 2019–2026</h2>
+              <p class="card-sub">Загрузка исторической проверки…</p>
+            </div>
+          </div>
+        </section>`;
+    } else {
+      const hObj = bt.horizons[state.btHorizon] || bt.horizons.M1_7d || Object.values(bt.horizons)[0];
+      const allRows = hObj?.rows || [];
+      const rowsDesc = state.btPeriod === "24_26"
+        ? allRows.filter((r) => r.target >= "2024-01")
+        : allRows;
+      const rowsAsc = [...rowsDesc].reverse();
+      const nonShock = rowsDesc.filter((r) => !r.is_shock22);
+      const ns = nonShock.length ? nonShock : rowsDesc;
+      const maeEx = ns.length ? ns.reduce((acc, r) => acc + r.abs_error_pp, 0) / ns.length : 0;
+      const dirPct = ns.length ? 100 * ns.filter((r) => r.dir_hit).length / ns.length : 0;
+      const bandPct = ns.length ? 100 * ns.filter((r) => r.in_main_band).length / ns.length : 0;
+
+      const hBtn = (code, lbl) => `<button type="button" class="seg-btn ${state.btHorizon === code ? "active" : ""}" data-bt-horizon="${code}">${lbl}</button>`;
+      const pBtn = (code, lbl) => `<button type="button" class="seg-btn ${state.btPeriod === code ? "active" : ""}" data-bt-period="${code}">${lbl}</button>`;
+
+      const btTbody = rowsDesc.map((r) => {
+        const shockTag = r.is_shock22 ? `<span class="muted-tag">шок 2022</span>` : "";
+        let badge = "";
+        if (r.in_main_band && r.dir_hit) badge = `<span class="badge badge-ok">В коридоре · Напр. ✓</span>`;
+        else if (r.in_main_band) badge = `<span class="badge badge-ok">В коридоре</span>`;
+        else if (r.dir_hit) badge = `<span class="badge badge-warn">Напр. ✓</span>`;
+        else badge = `<span class="badge badge-miss">Мимо</span>`;
+        return `
+          <tr>
+            <td><strong>${esc(fmtDateOrYm(r.target))}</strong>${shockTag}</td>
+            <td class="num">${esc(fmtDateOrYm(r.as_of))}</td>
+            <td class="num">${fmtPct(r.kr_before)}</td>
+            <td class="num"><strong>${fmtPct(r.pred_kr)}</strong></td>
+            <td class="num"><strong>${fmtPct(r.actual_kr)}</strong></td>
+            <td class="num">${fmtSigned(r.error_pp)} п.п.</td>
+            <td>${badge}</td>
+          </tr>`;
+      }).join("");
+
+      btHtml = `
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2>Проверка на реальных заседаниях 2019–2026 (Walk-Forward)</h2>
+              <p class="card-sub">Отдельно от живого журнала выше: на каждую историческую дату модель обучалась строго на данных до неё. Сплошная — факт ЦБ, пунктир — прогноз, полоса — рабочий коридор (~75%).</p>
+            </div>
+            <div class="seg-controls">
+              ${hBtn("M1_7d", "За 7 дн.")}
+              ${hBtn("M2_3m", "+3 мес.")}
+              ${hBtn("M2_6m", "+6 мес.")}
+              ${hBtn("M3_12m", "+12 мес.")}
+            </div>
+          </div>
+          <div class="seg-controls" style="margin-bottom:12px">
+            ${pBtn("24_26", "2024–2026")}
+            ${pBtn("all", "Весь 2019–2026")}
+          </div>
+          <div class="bt-summary">
+            <div class="bt-stat"><span>Наблюдений</span><strong>${rowsDesc.length}</strong></div>
+            <div class="bt-stat"><span>Ср. ошибка (без 2022)</span><strong>${maeEx.toFixed(2)} п.п.</strong></div>
+            <div class="bt-stat"><span>Точность напр. (без 2022)</span><strong>${dirPct.toFixed(1)}%</strong></div>
+            <div class="bt-stat"><span>В осн. коридоре (без 2022)</span><strong>${bandPct.toFixed(1)}%</strong></div>
+          </div>
+          <div class="chart-wrap" id="chart-wrap">${buildBacktestSvgChart(rowsAsc)}</div>
+          <div class="table-wrap" style="margin-top:14px">
+            <table>
+              <thead>
+                <tr>
+                  <th>Дата цели</th>
+                  <th class="num">Дата прогноза</th>
+                  <th class="num">Ставка до</th>
+                  <th class="num">Прогноз</th>
+                  <th class="num">Факт ЦБ</th>
+                  <th class="num">Ошибка</th>
+                  <th>Итог</th>
+                </tr>
+              </thead>
+              <tbody>${btTbody}</tbody>
+            </table>
+          </div>
+        </section>`;
+    }
+
+    return journalHtml + btHtml;
+  }
+
   function renderSources() {
     const r = state.report;
     const rows = (r.sources || []).map((s) => {
@@ -878,13 +1186,22 @@
       if (kind === "hist") {
         return `<strong>Факт ${esc(el.getAttribute("data-ym"))}</strong><br>Ключевая ставка: <b>${esc(el.getAttribute("data-val"))}%</b>`;
       }
+      if (kind === "bt") {
+        const bOk = el.getAttribute("data-bt-band") === "1" ? "в коридоре ✓" : "вне коридора";
+        const dOk = el.getAttribute("data-bt-dir") === "1" ? "направление ✓" : "направление ✗";
+        const sh = el.getAttribute("data-bt-shock") === "1" ? "<br><i>Шок весны 2022 г.</i>" : "";
+        return `
+          <strong>${esc(el.getAttribute("data-bt-target"))}</strong> (прогноз ${esc(el.getAttribute("data-bt-asof"))})<br>
+          Прогноз: <b>${esc(el.getAttribute("data-bt-pred"))}%</b> · Факт: <b>${esc(el.getAttribute("data-bt-act"))}%</b><br>
+          Ошибка: <b>${esc(el.getAttribute("data-bt-err"))} п.п.</b> · ${bOk}, ${dOk}${sh}`;
+      }
       const e = findEntry(el.getAttribute("data-code"));
       if (!e) return "";
       const p = e.probs;
       return `
         <strong>Прогноз · ${esc(fmtYmRu(e.target))}</strong><br>
         Ставка: <b>${fmtPct(e.pred_kr)}</b> (${fmtSigned(e.shift_pp)} п.п.)<br>
-        ↓${p.cut.toFixed(1)}% · =${p.hold.toFixed(1)}% · ↑${p.hike.toFixed(1)}%<br>
+        <span style="color:#7cb7f0">▼ ${p.cut.toFixed(1)}%</span> · <span style="color:#c8d0cb">= ${p.hold.toFixed(1)}%</span> · <span style="color:#f09a7a">▲ ${p.hike.toFixed(1)}%</span><br>
         Узкий: ${fmtPct(e.ranges[0].low_kr)}–${fmtPct(e.ranges[0].high_kr)}<br>
         Основной: ${fmtPct(e.ranges[1].low_kr)}–${fmtPct(e.ranges[1].high_kr)}<br>
         Широкий: ${fmtPct(e.ranges[2].low_kr)}–${fmtPct(e.ranges[2].high_kr)}`;
@@ -958,6 +1275,7 @@
     else if (state.view === "ai") content.innerHTML = renderAiTab();
     else if (state.view === "table") content.innerHTML = renderTable();
     else if (state.view === "ranges") content.innerHTML = renderRanges();
+    else if (state.view === "history") content.innerHTML = renderHistoryTab();
     else content.innerHTML = renderSources();
 
     if (state.view === "overview") {
@@ -973,6 +1291,26 @@
       });
       content.querySelectorAll("[data-goto-view]").forEach((btn) => {
         btn.addEventListener("click", () => switchView(btn.getAttribute("data-goto-view")));
+      });
+      bindChartTooltip();
+    } else if (state.view === "history") {
+      content.querySelectorAll("[data-hist-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.histFilter = btn.getAttribute("data-hist-filter");
+          render();
+        });
+      });
+      content.querySelectorAll("[data-bt-horizon]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.btHorizon = btn.getAttribute("data-bt-horizon");
+          render();
+        });
+      });
+      content.querySelectorAll("[data-bt-period]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.btPeriod = btn.getAttribute("data-bt-period");
+          render();
+        });
       });
       bindChartTooltip();
     }
@@ -999,6 +1337,12 @@
     const aiPromise = fetchJsonWithTimeout(`./data/ai_commentary.json?t=${ts}`, 15000)
       .then((data) => ({ ok: true, data }))
       .catch(() => ({ ok: false, data: null }));
+    const histPromise = fetchJsonWithTimeout(`./data/forecast_history.json?t=${ts}`, 15000)
+      .then((data) => ({ ok: true, data }))
+      .catch(() => ({ ok: false, data: null }));
+    const btPromise = fetchJsonWithTimeout(`./data/backtest_history.json?t=${ts}`, 15000)
+      .then((data) => ({ ok: true, data }))
+      .catch(() => ({ ok: false, data: null }));
 
     try {
       const repData = await fetchJsonWithTimeout(`./data/forecast_report.json?t=${ts}`, 15000);
@@ -1012,6 +1356,21 @@
       } else {
         showBanner("", "");
       }
+
+      histPromise.then((out) => {
+        if (seq !== loadSeq) return;
+        if (out.ok) {
+          state.history = out.data;
+          if (state.view === "history") render();
+        }
+      });
+      btPromise.then((out) => {
+        if (seq !== loadSeq) return;
+        if (out.ok) {
+          state.backtest = out.data;
+          if (state.view === "history") render();
+        }
+      });
 
       const aiOutcome = await aiPromise;
       if (seq !== loadSeq) return;
