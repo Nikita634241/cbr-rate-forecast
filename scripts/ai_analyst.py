@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Автономный ИИ-слой (аналитик + индекс риторики ЦБ РФ) поверх эконометрической модели v2.
+Автономный ИИ-слой (аналитик + индекс риторики ЦБ РФ) поверх эконометрической модели v3.
 
 Принципы работы:
-- НЕ изменяет числовой прогноз v2 (data/forecast_report.json остаётся 100% детерминированным).
+- НЕ изменяет числовой прогноз v3 (data/forecast_report.json остаётся 100% детерминированным).
 - Загружает официальные пресс-релизы и резюме обсуждения ключевой ставки с cbr.ru.
 - Формирует структурированный разбор в data/ai_commentary.json через Google Gemini API
   (GEMINI_API_KEY, нативный generateContent с автоподбором актуальной Flash-модели) либо
@@ -51,7 +51,7 @@ MAX_PREV_PR_CHARS = 900
 MAX_SUMMARY_CHARS = 2500
 
 DEFAULT_DISCLAIMER = (
-    "Числовые прогнозы M1/M2/M3 рассчитываются исключительно эконометрической моделью v2 "
+    "Числовые прогнозы M1/M2/M3 рассчитываются исключительно эконометрической моделью v3 "
     "без участия ИИ и не изменяются этим модулем. ИИ-блок предназначен только для анализа "
     "риторики Банка России и интерпретации текущих рыночных и макроэкономических факторов."
 )
@@ -372,7 +372,7 @@ def _fmt_diff(diff, unit):
 
 
 def compute_deltas(prev_snap, curr_snap):
-    """Сравнивает два снимка модели v2 и возвращает список значимых изменений."""
+    """Сравнивает два снимка модели и возвращает список значимых изменений."""
     if not isinstance(prev_snap, dict) or not isinstance(curr_snap, dict):
         return []
 
@@ -446,14 +446,15 @@ def _compact_entries_text(report):
 
 
 def build_prompts(report, rhetoric, curr_snap, deltas):
+    ver = report.get("version", "v3")
     system_prompt = (
         "Ты — объективный макроэкономический аналитик по денежно-кредитной политике Банка России.\n"
         "Твоя задача — подготовить сжатый, деловой и проверяемый аналитический комментарий ПОВЕРХ "
-        "готового эконометрического прогноза модели v2, опираясь ТОЛЬКО на переданные цифры и "
+        f"готового эконометрического прогноза модели {ver}, опираясь ТОЛЬКО на переданные цифры и "
         "официальные тексты ЦБ РФ.\n"
         "Строгие правила:\n"
         "1. НЕ придумывай цифры, факты, даты, опросы или цитаты, которых нет во входных данных.\n"
-        "2. НЕ изменяй и НЕ переопределяй числовые прогнозы модели v2 — трактуй их как зафиксированный "
+        f"2. НЕ изменяй и НЕ переопределяй числовые прогнозы модели {ver} — трактуй их как зафиксированный "
         "ориентир эконометрики и отдельно сопоставляй с тональностью пресс-релиза ЦБ.\n"
         "3. Если указано, что резюме обсуждения КС относится к ПРЕДЫДУЩЕМУ заседанию "
         "(for_current_pr=false), прямо учитывай это и не приписывай его к последнему заседанию.\n"
@@ -461,7 +462,7 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
         "5. Верни СТРОГО валидный JSON без пояснений вне JSON со следующей структурой:\n"
         "{\n"
         '  "headline": "короткий заголовок-вывод (до 12 слов)",\n'
-        '  "executive_summary": "2-3 предложения: что говорит v2 и как это соотносится с риторикой ЦБ",\n'
+        f'  "executive_summary": "2-3 предложения: что говорит {ver} и как это соотносится с риторикой ЦБ",\n'
         '  "rhetoric": {\n'
         '    "score": число от -2.0 (сильно голубиная) до +2.0 (сильно ястребиная),\n'
         '    "stance": "hawkish" | "neutral" | "dovish",\n'
@@ -469,7 +470,7 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
         '    "signal_shift": "1-2 предложения: как изменился сигнал ЦБ относительно прошлого пресс-релиза",\n'
         '    "key_quotes": ["3-4 точных коротких тезиса/формулировки из пресс-релиза ЦБ"]\n'
         "  },\n"
-        '  "model_vs_rhetoric": "2-3 предложения: где сигналы v2 (кривая ОФЗ, RGBI, вклады, макро) совпадают или расходятся с тональностью ЦБ",\n'
+        f'  "model_vs_rhetoric": "2-3 предложения: где сигналы {ver} (кривая ОФЗ, RGBI, вклады, макро) совпадают или расходятся с тональностью ЦБ",\n'
         '  "whats_changed": "1-2 предложения: что изменилось по данным/прогнозу с прошлого расчёта (или честно укажи, что это базовый срез без истории изменений)",\n'
         '  "scenarios": [\n'
         '    {"kind": "base", "name": "Базовый", "rate_label": "например 14.00% (=0.00)", "probability_hint": "ориентир вероятности из M1", "summary": "1-2 предложения", "triggers": ["триггер 1", "триггер 2"]},\n'
@@ -479,7 +480,7 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
         '  "watch_triggers": [\n'
         '    {"factor": "короткое название фактора", "why": "почему важно до следующего заседания"}\n'
         "  ],\n"
-        '  "disclaimer": "1 короткое предложение о том, что цифры v2 рассчитаны отдельно без ИИ"\n'
+        f'  "disclaimer": "1 короткое предложение о том, что цифры {ver} рассчитаны отдельно без ИИ"\n'
         "}"
     )
 
@@ -490,7 +491,7 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
     )
 
     header_block = (
-        f"## Снимок эконометрической модели v2 (НЕ менять)\n"
+        f"## Снимок эконометрической модели {ver} (НЕ менять)\n"
         f"Дата данных: {curr_snap.get('data_as_of')} | Текущая КС: {curr_snap.get('current_kr')}% | "
         f"Ближ. заседание: {curr_snap.get('next_meeting')}\n"
         f"{_compact_entries_text(report)}\n\n"
@@ -827,7 +828,7 @@ def _select_provider():
             "models": models,
             "headers": {
                 "HTTP-Referer": "https://nikita634241.github.io/cbr-rate-forecast/",
-                "X-Title": "CBR Key Rate Forecast v2",
+                "X-Title": "CBR Key Rate Forecast v3",
             },
         }
     return None
@@ -1016,7 +1017,7 @@ def _skip_key(data_as_of, latest_pr_url, latest_sum_url, snap):
 
 def main(argv=None):
     configure_utf8_stdout()
-    parser = argparse.ArgumentParser(description="AI analyst & CBR rhetoric layer for v2 forecast.")
+    parser = argparse.ArgumentParser(description="AI analyst & CBR rhetoric layer for v3 forecast.")
     parser.add_argument("--force", action="store_true", help="Force LLM regeneration even if inputs unchanged.")
     parser.add_argument("--cbr-only", action="store_true", help="Only scrape CBR rhetoric and print diagnostics.")
     parser.add_argument("--seed-pending", action="store_true", help="Write pending_ai JSON with real CBR links.")

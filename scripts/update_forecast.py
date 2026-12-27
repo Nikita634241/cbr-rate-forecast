@@ -64,7 +64,7 @@ MONTHLY_COLS = [
     "usd", "usd_vol", "brent",
 ]
 
-# ------------------ Параметры моделей M1 / M2 / M3 v2 ------------------
+# ------------------ Параметры моделей M1 / M2 / M3 v3 ------------------
 
 LEADS = [
     (3, "3d", "3 дня (вторник)"),
@@ -121,6 +121,46 @@ M3_BLOCKS = {
 M3_CLIP_MAP = {6: 6.5, 9: 7.5, 12: 8.5}
 M3_DELTA_MAP = {6: 1.75, 9: 2.25, 12: 2.5}
 DECAY_M3 = 0.97
+
+CURVE_H_LIST = [1, 2, 3, 4, 5, 6, 9, 12]
+FULL_CURVE_GRID = [0] + CURVE_H_LIST
+CLIP_ALL = {1: 2.5, 2: 3.5, 3: 4.5, 4: 5.0, 5: 6.0, 6: 6.5, 9: 7.5, 12: 8.5}
+DELTA_ALL = {1: 0.5, 2: 0.75, 3: 1.0, 4: 1.25, 5: 1.5, 6: 1.75, 9: 2.25, 12: 2.5}
+OVERLAP_W_M3 = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.15, 5: 0.30, 6: 0.45, 9: 0.75, 12: 1.0}
+CURVE_CONF_W = {0: 1e6, 1: 4.0, 2: 2.5, 3: 1.8, 4: 1.4, 5: 1.1, 6: 1.0, 9: 0.65, 12: 0.50}
+CURVE_LAM = 12.0
+
+
+def smooth_curve_v3(raw_preds_by_h, lam=CURVE_LAM):
+    """Tikhonov-сглаживание кривой прогноза с точными разделёнными разностями на неравномерной сетке."""
+    if lam <= 0.0:
+        return dict(raw_preds_by_h)
+    hs = FULL_CURVE_GRID
+    m = len(hs)
+    y_raw = [0.0] + [raw_preds_by_h[h] for h in CURVE_H_LIST]
+    w_diag = [CURVE_CONF_W[h] for h in hs]
+
+    A = [[0.0] * m for _ in range(m)]
+    b = [w_diag[k] * y_raw[k] for k in range(m)]
+    for k in range(m):
+        A[k][k] += w_diag[k]
+
+    for k in range(1, m - 1):
+        dt_l = float(hs[k] - hs[k - 1])
+        dt_r = float(hs[k + 1] - hs[k])
+        row = [0.0] * m
+        row[k - 1] = 1.0 / dt_l
+        row[k] = -(1.0 / dt_l + 1.0 / dt_r)
+        row[k + 1] = 1.0 / dt_r
+        for p in range(m):
+            if row[p] == 0.0:
+                continue
+            for q in range(m):
+                if row[q] != 0.0:
+                    A[p][q] += lam * row[p] * row[q]
+
+    sol = solve_linear(A, b)
+    return {hs[k]: sol[k] for k in range(1, m)}
 
 
 # ------------------ Утилиты дат, рядов и статистики ------------------
@@ -307,6 +347,8 @@ class WeightedHuberElasticNet:
 
         w = [0.0] * d
         b = sum(bw[i] * yt[i] for i in range(n)) / max(sum(bw), 1e-9)
+        X_cols = [[Xs[i][j] for i in range(n)] for j in range(d)]
+        res = [yt[i] - b for i in range(n)]
         sw = list(bw)
         for _ in range(self.iters):
             if self.signs is None and self.l1 == 0.0:
@@ -330,21 +372,20 @@ class WeightedHuberElasticNet:
                     for k in range(j):
                         A[j][k] = A[k][j]
                 w = solve_linear(A, rhs)
+                res = [yt[i] - (b + sum(w[k] * Xs[i][k] for k in range(d))) for i in range(n)]
             else:
+                sw_sum = max(sum(sw), 1e-9)
+                sw_x = [[sw[i] * X_cols[j][i] for i in range(n)] for j in range(d)]
+                den_x = [sum(a * x for a, x in zip(sw_x[j], X_cols[j])) for j in range(d)]
                 for _cd in range(8):
-                    sw_sum = sum(sw)
-                    b = sum(
-                        sw[i] * (yt[i] - sum(w[k] * Xs[i][k] for k in range(d)))
-                        for i in range(n)
-                    ) / max(sw_sum, 1e-9)
+                    db = sum(s * r for s, r in zip(sw, res)) / sw_sum
+                    if db != 0.0:
+                        b += db
+                        res = [r - db for r in res]
                     for j in range(d):
-                        num = 0.0
-                        den = self.alpha
-                        for i in range(n):
-                            xij = Xs[i][j]
-                            r_no_j = yt[i] - b - sum(w[k] * Xs[i][k] for k in range(d) if k != j)
-                            num += sw[i] * xij * r_no_j
-                            den += sw[i] * xij * xij
+                        old_w = w[j]
+                        num = sum(sx * r for sx, r in zip(sw_x[j], res)) + old_w * den_x[j]
+                        den = max(self.alpha + den_x[j], 1e-9)
                         if self.l1 > 0.0:
                             if num > self.l1:
                                 num -= self.l1
@@ -352,17 +393,20 @@ class WeightedHuberElasticNet:
                                 num += self.l1
                             else:
                                 num = 0.0
-                        wj = num / max(den, 1e-9)
+                        wj = num / den
                         if self.signs is not None:
                             if self.signs[j] > 0:
                                 wj = max(0.0, wj)
                             elif self.signs[j] < 0:
                                 wj = min(0.0, wj)
-                        w[j] = wj
-            sw = []
-            for i in range(n):
-                res = abs(yt[i] - (b + sum(w[k] * Xs[i][k] for k in range(d))))
-                sw.append(bw[i] * (1.0 if res <= self.delta else self.delta / max(res, 1e-9)))
+                        dw = wj - old_w
+                        if dw != 0.0:
+                            res = [r - dw * x for r, x in zip(res, X_cols[j])]
+                            w[j] = wj
+            sw = [
+                bw[i] * (1.0 if abs(r) <= self.delta else self.delta / max(abs(r), 1e-9))
+                for i, r in enumerate(res)
+            ]
         self.b = b
         self.w = w
         return self
@@ -397,24 +441,23 @@ class WeightedBlockPLS:
             ok_idx = list(range(len(rows)))
         self.bp = {}
         z_cols = []
+        yv = [yt[i] for i in ok_idx]
+        yr = ranks(yv)
         for bname, cols in self.blocks.items():
             Xb = [[r[c] for c in cols] for r in rows]
             Xs, mu, sd = robust_scale_fit(Xb) if self.robust_sc else standardize_fit(Xb)
             raw_w = []
+            raw_all = []
             for j in range(len(cols)):
                 cv = [Xs[i][j] for i in ok_idx]
-                yv = [yt[i] for i in ok_idx]
                 pr = pearson_r(cv, yv)
-                sr = spearman_rho(cv, yv)
+                sr = pearson_r(ranks(cv), yr)
                 cw = 0.5 * pr + 0.5 * sr
+                raw_all.append(cw)
                 raw_w.append(cw if (abs(cw) >= 0.08 and pr * sr >= 0.0) else 0.0)
             norm = math.sqrt(sum(v * v for v in raw_w))
             if norm < 1e-9:
-                raw_w = [
-                    0.5 * pearson_r([Xs[i][j] for i in ok_idx], [yt[i] for i in ok_idx])
-                    + 0.5 * spearman_rho([Xs[i][j] for i in ok_idx], [yt[i] for i in ok_idx])
-                    for j in range(len(cols))
-                ]
+                raw_w = raw_all
                 norm = math.sqrt(sum(v * v for v in raw_w)) or 1.0
             wu = [v / norm for v in raw_w]
             self.bp[bname] = (cols, mu, sd, wu)
@@ -1577,6 +1620,8 @@ def _m1_fit_and_predict(train_rows, target_row):
 
 def _m2_fit_and_predict(train_rows, train_y, target_row, h):
     cy, dh = M2_CLIP_MAP[h], M2_DELTA_MAP[h]
+def _m2_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
+    cy, dh = CLIP_ALL[h], DELTA_ALL[h]
     m_ct = WeightedHuberElasticNet(
         alpha=16.0, l1=0.0, delta=dh, clip_y=cy, signs=M2_CT_SIGNS,
         decay=DECAY_M2, crisis_w=1.0, robust_sc=False,
@@ -1585,19 +1630,22 @@ def _m2_fit_and_predict(train_rows, train_y, target_row, h):
         M2_BLOCKS, alpha=14.0, delta=dh, clip_y=cy, signs=[1] * len(M2_BLOCKS),
         decay=DECAY_M2, crisis_w=1.0, robust_sc=False,
     ).fit(train_rows, train_y)
-    clf = SoftmaxClassifier(l2=4.0, lr=0.15, epochs=180).fit(
-        m_pls.Z_train, [to_class(v) for v in train_y]
-    )
     p_raw = 0.70 * m_ct.predict_one([target_row[c] for c in M2_CT_COLS]) + 0.30 * m_pls.predict_one(target_row)
+    probs = None
+    if with_probs:
+        clf = SoftmaxClassifier(l2=4.0, lr=0.15, epochs=180).fit(
+            m_pls.Z_train, [to_class(v) for v in train_y]
+        )
+        probs = clf.predict_proba_one(m_pls.transform_one(target_row))
     return {
         "champ_raw": p_raw,
         "champ_step": round_cbr(p_raw, dz=0.20 if h == 1 else 0.15),
-        "probs": clf.predict_proba_one(m_pls.transform_one(target_row)),
+        "probs": probs,
     }
 
 
-def _m3_fit_and_predict(train_rows, train_y, target_row, h):
-    cy, dh = M3_CLIP_MAP[h], M3_DELTA_MAP[h]
+def _m3_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
+    cy, dh = CLIP_ALL[h], DELTA_ALL[h]
     m_ecm = WeightedHuberElasticNet(
         alpha=20.0, l1=0.0, delta=dh, clip_y=cy, signs=M3_ECM_SIGNS,
         decay=DECAY_M3, crisis_w=1.0, robust_sc=False,
@@ -1606,17 +1654,20 @@ def _m3_fit_and_predict(train_rows, train_y, target_row, h):
         M3_BLOCKS, alpha=18.0, delta=dh, clip_y=cy, signs=[1, 1, 1, 1],
         decay=DECAY_M3, crisis_w=1.0, robust_sc=False,
     ).fit(train_rows, train_y)
-    clf = SoftmaxClassifier(l2=4.0, lr=0.15, epochs=180).fit(
-        m_blk.Z_train, [to_class(v) for v in train_y]
-    )
     p_ecm = m_ecm.predict_one([target_row[c] for c in M3_ECM_COLS])
     p_blk = m_blk.predict_one(target_row)
     p_raw = 0.50 * p_ecm + 0.50 * p_blk
+    probs = None
+    if with_probs:
+        clf = SoftmaxClassifier(l2=4.0, lr=0.15, epochs=180).fit(
+            m_blk.Z_train, [to_class(v) for v in train_y]
+        )
+        probs = clf.predict_proba_one(m_blk.transform_one(target_row))
     return {
         "ecm": p_ecm, "blk4": p_blk,
         "champ_raw": p_raw,
         "champ_step": round_cbr(p_raw, dz=0.15),
-        "probs": clf.predict_proba_one(m_blk.transform_one(target_row)),
+        "probs": probs,
     }
 
 
@@ -1701,7 +1752,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "ranges": ranges,
         })
 
-    # ---- M2 & M3 v2 ----
+    # ---- M2 & M3 v3 (плавная стыковка 4..9м + Tikhonov-сглаживание кривой) ----
     mfeats, ffill_note = build_monthly_features(wrows, mb_yoy, allow_live_macro_ffill=True)
     if ffill_note:
         live_ffill_note = ffill_note
@@ -1709,41 +1760,112 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
     ym_by_idx = {i: wrows[i]["ym"] for i in range(len(wrows))}
     feb22_idx = next(i for i, r in enumerate(wrows) if r["ym"] == "2022-02")
     f_now = mfeats[-1]
+    eval_mfeats = [f for f in mfeats if f["ym"] >= "2019-06"]
+    live_ym = f_now["ym"]
+    if live_ym not in {f["ym"] for f in eval_mfeats}:
+        eval_mfeats.append(f_now)
 
-    for h in [1, 2, 3, 4, 5, 6]:
-        samples = [
+    samples_by_h = {
+        h: [
             (f, kr_by_idx[f["idx"] + h] - f["kr"])
             for f in mfeats
             if (f["idx"] + h) in kr_by_idx and kr_by_idx[f["idx"] + h] is not None
         ]
-        shock_yms = {f["ym"] for f, _ in samples if f["idx"] < feb22_idx <= f["idx"] + h}
+        for h in CURVE_H_LIST
+    }
+
+    m2_raw_by_ym = {f["ym"]: {} for f in eval_mfeats}
+    m3_raw_by_ym = {f["ym"]: {} for f in eval_mfeats}
+    m2_live_probs = {}
+    m3_live_probs = {}
+    m3_comps = {}
+
+    m2_hs = {1, 2, 3, 4, 5, 6, 9}
+    m3_hs = {4, 5, 6, 9, 12}
+
+    for h in CURVE_H_LIST:
+        samples = samples_by_h[h]
+        for f in eval_mfeats:
+            is_live = (f["ym"] == live_ym and f["idx"] == f_now["idx"])
+            if h in m2_hs:
+                if is_live:
+                    tr2 = [
+                        (tf, tdy) for tf, tdy in samples
+                        if (h > 1 or int(ym_by_idx[tf["idx"] + 1].split("-")[1]) in MEET_MONTHS)
+                    ]
+                else:
+                    tr2 = [
+                        (tf, tdy) for tf, tdy in samples
+                        if tf["idx"] + h <= f["idx"]
+                        and (h > 1 or int(ym_by_idx[tf["idx"] + 1].split("-")[1]) in MEET_MONTHS)
+                    ]
+                if len(tr2) >= 24:
+                    out2 = _m2_fit_and_predict(
+                        [tf for tf, _ in tr2], [tdy for _, tdy in tr2], f, h, with_probs=is_live
+                    )
+                    m2_raw_by_ym[f["ym"]][h] = out2["champ_raw"]
+                    if is_live:
+                        m2_live_probs[h] = out2["probs"]
+            if h in m3_hs:
+                tr3 = samples if is_live else [(tf, tdy) for tf, tdy in samples if tf["idx"] + h <= f["idx"]]
+                if len(tr3) >= 24:
+                    out3 = _m3_fit_and_predict(
+                        [tf for tf, _ in tr3], [tdy for _, tdy in tr3], f, h, with_probs=is_live
+                    )
+                    m3_raw_by_ym[f["ym"]][h] = out3["champ_raw"]
+                    if is_live:
+                        m3_live_probs[h] = out3["probs"]
+                        if h in (9, 12):
+                            m3_comps[f"{h}m"] = {"ecm": round(out3["ecm"], 2), "blk4": round(out3["blk4"], 2)}
+
+    reconciled_by_ym = {}
+    for f in eval_mfeats:
+        ym = f["ym"]
+        blended = {}
+        ok_curve = True
+        for h in CURVE_H_LIST:
+            p2 = m2_raw_by_ym[ym].get(h)
+            p3 = m3_raw_by_ym[ym].get(h)
+            if p2 is not None and p3 is not None:
+                wm3 = OVERLAP_W_M3[h]
+                blended[h] = (1.0 - wm3) * p2 + wm3 * p3
+            elif h <= 6 and p2 is not None:
+                blended[h] = p2
+            elif h > 6 and p3 is not None:
+                blended[h] = p3
+            else:
+                ok_curve = False
+                break
+        if ok_curve:
+            reconciled_by_ym[ym] = smooth_curve_v3(blended, lam=CURVE_LAM)
+
+    def _blend_live_probs(h):
+        p2 = m2_live_probs.get(h)
+        p3 = m3_live_probs.get(h)
+        if p2 is not None and p3 is not None:
+            wm3 = OVERLAP_W_M3[h]
+            return [(1.0 - wm3) * p2[k] + wm3 * p3[k] for k in range(3)]
+        return p2 if p2 is not None else p3
+
+    for h in [1, 2, 3, 4, 5, 6]:
+        shock_yms = {f["ym"] for f, _ in samples_by_h[h] if f["idx"] < feb22_idx <= f["idx"] + h}
         y_true, is24, is_sh, yp = [], [], [], []
-        for f, dy in samples:
-            if f["ym"] < "2019-06":
+        for f, dy in samples_by_h[h]:
+            if f["ym"] < "2019-06" or f["ym"] not in reconciled_by_ym:
                 continue
             target_mo = int(ym_by_idx[f["idx"] + h].split("-")[1])
             if target_mo not in MEET_MONTHS:
                 continue
-            train_s = [
-                (tf, tdy) for tf, tdy in samples
-                if tf["idx"] + h <= f["idx"]
-                and (h > 1 or int(ym_by_idx[tf["idx"] + 1].split("-")[1]) in MEET_MONTHS)
-            ]
-            if len(train_s) < 24:
-                continue
-            out = _m2_fit_and_predict([tf for tf, _ in train_s], [tdy for _, tdy in train_s], f, h)
             y_true.append(dy)
             is24.append(f["ym"] >= "2024-01")
             is_sh.append(f["ym"] in shock_yms)
-            yp.append(out["champ_step"])
+            yp.append(round_cbr(reconciled_by_ym[f["ym"]][h], dz=0.20 if h == 1 else 0.15))
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
-        train_full = [
-            (tf, tdy) for tf, tdy in samples
-            if (h > 1 or int(ym_by_idx[tf["idx"] + 1].split("-")[1]) in MEET_MONTHS)
-        ]
-        live_out = _m2_fit_and_predict([tf for tf, _ in train_full], [tdy for _, tdy in train_full], f_now, h)
+        live_raw = reconciled_by_ym[live_ym][h]
+        live_step = round_cbr(live_raw, dz=0.20 if h == 1 else 0.15)
+        live_probs = _blend_live_probs(h)
         target_ym = shift_ym(f_now["ym"], h)
         has_meeting = _has_meeting_ym(target_ym)
 
@@ -1758,11 +1880,11 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
                 {"tier": "Широкий", "target_level_%": 90, "radius_pp": 0.5, "low_kr": round(max(4.0, pred_kr - 0.5), 2), "high_kr": round(pred_kr + 0.5, 2), "accuracy_ex22_%": 98.0, "accuracy_all_%": 98.0, "accuracy_24_26_%": 98.0},
             ]
         else:
-            d_eff = live_out["champ_step"]
+            d_eff = live_step
             probs_eff = {
-                "cut": round(live_out["probs"][0] * 100.0, 1),
-                "hold": round(live_out["probs"][1] * 100.0, 1),
-                "hike": round(live_out["probs"][2] * 100.0, 1),
+                "cut": round(live_probs[0] * 100.0, 1),
+                "hold": round(live_probs[1] * 100.0, 1),
+                "hike": round(live_probs[2] * 100.0, 1),
             }
             no_meet = False
             pred_kr = round(f_now["kr"] + d_eff, 2)
@@ -1778,7 +1900,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "calendar_no_meeting": no_meet,
             "pred_kr": pred_kr,
             "shift_pp": round(d_eff, 2),
-            "raw_shift_pp": round(live_out["champ_raw"], 2),
+            "raw_shift_pp": round(live_raw, 2),
             "probs": probs_eff,
             "dir3_19_26_%": m19["dir3"],
             "dir3_24_26_%": m24["dir3"],
@@ -1793,37 +1915,28 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "ranges": ranges,
         })
 
-    m3_comps = {}
     for h in [9, 12]:
-        samples = [
-            (f, kr_by_idx[f["idx"] + h] - f["kr"])
-            for f in mfeats
-            if (f["idx"] + h) in kr_by_idx and kr_by_idx[f["idx"] + h] is not None
-        ]
-        shock_yms = {f["ym"] for f, _ in samples if f["idx"] < feb22_idx <= f["idx"] + h}
+        shock_yms = {f["ym"] for f, _ in samples_by_h[h] if f["idx"] < feb22_idx <= f["idx"] + h}
         y_true, is24, is_sh, yp = [], [], [], []
-        for f, dy in samples:
-            if f["ym"] < "2019-06":
+        for f, dy in samples_by_h[h]:
+            if f["ym"] < "2019-06" or f["ym"] not in reconciled_by_ym:
                 continue
             target_mo = int(ym_by_idx[f["idx"] + h].split("-")[1])
             if target_mo not in MEET_MONTHS:
                 continue
-            train_s = [(tf, tdy) for tf, tdy in samples if tf["idx"] + h <= f["idx"]]
-            if len(train_s) < 24:
-                continue
-            out = _m3_fit_and_predict([tf for tf, _ in train_s], [tdy for _, tdy in train_s], f, h)
             y_true.append(dy)
             is24.append(f["ym"] >= "2024-01")
             is_sh.append(f["ym"] in shock_yms)
-            yp.append(out["champ_step"])
+            yp.append(round_cbr(reconciled_by_ym[f["ym"]][h], dz=0.15))
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
-        live_out = _m3_fit_and_predict([tf for tf, _ in samples], [tdy for _, tdy in samples], f_now, h)
+        live_raw = reconciled_by_ym[live_ym][h]
+        live_step = round_cbr(live_raw, dz=0.15)
+        live_probs = _blend_live_probs(h)
         target_ym = shift_ym(f_now["ym"], h)
-        pred_kr = round(f_now["kr"] + live_out["champ_step"], 2)
+        pred_kr = round(f_now["kr"] + live_step, 2)
         ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
-        m3_comps[f"{h}m"] = {"ecm": round(live_out["ecm"], 2), "blk4": round(live_out["blk4"], 2)}
         entries.append({
             "period": f"+{h} мес. ({target_ym}) (заседание)",
             "horizon_code": f"M3_{h}m",
@@ -1832,14 +1945,14 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "has_meeting": _has_meeting_ym(target_ym),
             "calendar_no_meeting": False,
             "pred_kr": pred_kr,
-            "shift_pp": round(live_out["champ_step"], 2),
-            "raw_shift_pp": round(live_out["champ_raw"], 2),
-            "d_ecm": round(live_out["ecm"], 2),
-            "d_blk4": round(live_out["blk4"], 2),
+            "shift_pp": round(live_step, 2),
+            "raw_shift_pp": round(live_raw, 2),
+            "d_ecm": m3_comps[f"{h}m"]["ecm"],
+            "d_blk4": m3_comps[f"{h}m"]["blk4"],
             "probs": {
-                "cut": round(live_out["probs"][0] * 100.0, 1),
-                "hold": round(live_out["probs"][1] * 100.0, 1),
-                "hike": round(live_out["probs"][2] * 100.0, 1),
+                "cut": round(live_probs[0] * 100.0, 1),
+                "hold": round(live_probs[1] * 100.0, 1),
+                "hike": round(live_probs[2] * 100.0, 1),
             },
             "dir3_19_26_%": m19["dir3"],
             "dir3_24_26_%": m24["dir3"],
@@ -1864,7 +1977,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
 
     history_kr = [{"ym": r["ym"], "kr": round(r["kr"], 2)} for r in wrows[-24:] if r["kr"] is not None]
     report = {
-        "version": "v2",
+        "version": "v3",
         "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "data_as_of": live_date,
         "current_kr": round(live_feat["kr"], 2),
@@ -1877,8 +1990,8 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
         },
         "routing": {
             "M1": "<= 1 мес. до заседания (3d, 7d, 14d, 21d, 30d)",
-            "M2": "1–6 мес. (+1..+6 мес.)",
-            "M3": "9 и 12 мес.",
+            "M2": "1–6 мес. (плавная стыковка с M3 на 4–9 мес.)",
+            "M3": "9 и 12 мес. (+ сглаживание траектории v3)",
         },
         "drivers": {
             "z025": round(zc_now["z025"], 2),
@@ -1909,7 +2022,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
 
 def main():
     configure_utf8_stdout()
-    parser = argparse.ArgumentParser(description="Автономный расчёт прогноза КС ЦБ РФ v2.")
+    parser = argparse.ArgumentParser(description="Автономный расчёт прогноза КС ЦБ РФ v3.")
     parser.add_argument("--offline", action="store_true", help="Не выполнять HTTP-запросы, использовать локальный кэш.")
     parser.add_argument("--as-of", type=str, default=None, help="Ограничить данные датой YYYY-MM-DD.")
     parser.add_argument("--quiet", action="store_true", help="Краткий вывод.")

@@ -1,4 +1,4 @@
-/* Статический клиент отчёта «Прогноз ключевой ставки ЦБ РФ · v2» (без CDN и сборщиков) */
+/* Статический клиент отчёта «Прогноз ключевой ставки ЦБ РФ · v3» (без CDN и сборщиков) */
 (function () {
   "use strict";
 
@@ -154,7 +154,7 @@
           <div class="card-head ai-card-head">
             <div>
               <h2>ИИ-разбор и риторика ЦБ РФ</h2>
-              <p class="card-sub">Модель: ${esc(ai.model || "Google Gemini")} · цифры v2 без изменений</p>
+              <p class="card-sub">Модель: ${esc(ai.model || "Google Gemini")} · цифры v3 без изменений</p>
             </div>
             <div class="ai-head-right">
               <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
@@ -214,7 +214,7 @@
               <p class="card-sub">Ожидание первой генерации комментария через Google Gemini</p>
             </div>
           </div>
-          <p class="ai-summary">Запустите вручную рабочий процесс <code>Update Key Rate Forecast</code> в GitHub Actions (или дождитесь расписания пн/ср/пт), чтобы сформировать первый ИИ-отчёт по риторике ЦБ РФ и текущим сигналам модели v2.</p>
+          <p class="ai-summary">Запустите вручную рабочий процесс <code>Update Key Rate Forecast</code> в GitHub Actions (или дождитесь расписания пн/ср/пт), чтобы сформировать первый ИИ-отчёт по риторике ЦБ РФ и текущим сигналам модели v3.</p>
           ${renderSourceLinks(ai?.sources)}
         </section>`;
     }
@@ -249,7 +249,7 @@
         <div class="card-head">
           <div>
             <h2>Синтез и вердикт ИИ</h2>
-            <p class="card-sub">Подготовлено поверх зафиксированных цифр v2 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
+            <p class="card-sub">Подготовлено поверх зафиксированных цифр v3 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
           </div>
           <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
         </div>
@@ -257,7 +257,7 @@
         <p class="ai-summary">${esc(a.executive_summary)}</p>
         <div class="note-grid" style="margin-top:14px">
           <div class="note-box">
-            <h3>Модель v2 vs риторика ЦБ</h3>
+            <h3>Модель v3 vs риторика ЦБ</h3>
             <p style="margin:0">${esc(a.model_vs_rhetoric || "—")}</p>
           </div>
           <div class="note-box">
@@ -326,7 +326,7 @@
         <div class="ai-meta-bar">
           <span>Провайдер: <b>${esc(ai.provider || "—")}</b> · модель: <code>${esc(ai.model || "—")}</code></span>
           <span>Сформировано: ${esc(fmtUtcToMsk(ai.generated_at_utc))}</span>
-          <span>Источник цифр: <code>data/forecast_report.json</code> (v2)</span>
+          <span>Источник цифр: <code>data/forecast_report.json</code> (v3)</span>
         </div>
       </section>`;
   }
@@ -551,7 +551,7 @@
       <section class="card">
         <div class="card-head">
           <div>
-            <h2>Сводная таблица прогнозов и точности v2</h2>
+            <h2>Сводная таблица прогнозов и точности v3</h2>
             <p class="card-sub">Все 13 горизонтов: точечный прогноз с шагом ЦБ 0.25 п.п., вероятности направления и вневыборочные метрики Walk-Forward.</p>
           </div>
         </div>
@@ -663,18 +663,18 @@
         </div>
         <div class="note-grid">
           <div class="note-box">
-            <h3>Архитектура v2 (3 профильные модели)</h3>
+            <h3>Архитектура v3 (согласованная траектория)</h3>
             <ul>
-              <li><strong>M1 (≤ 1 мес.):</strong> ${esc(r.sample_coverage.model1)} — CrisisHuber(30, RGBI) + SignLAD(14) + WPLS-RGBI + некризисный Softmax.</li>
-              <li><strong>M2 (1–6 мес.):</strong> ${esc(r.sample_coverage.model2)} — 70% знако-ограниченный CurvTay + 30% BlockPLS (decay 0.98).</li>
-              <li><strong>M3 (9–12 мес.):</strong> 50% режим-инвариантный ECM (kr_dev36) + 50% Blk4 PLS (decay 0.97).</li>
+              <li><strong>M1 (≤ 1 мес.):</strong> ${esc(r.sample_coverage.model1)} — CrisisHuber(30, RGBI) + SignLAD(14) + WPLS-RGBI + некризисный Softmax (без изменений vs v2).</li>
+              <li><strong>M2 (1–6 мес.):</strong> ${esc(r.sample_coverage.model2)} — 70% знако-ограниченный CurvTay + 30% BlockPLS (decay 0.98) с плавным переходом к M3 на 4–9 мес.</li>
+              <li><strong>M3 (9–12 мес.):</strong> 50% режим-инвариантный ECM (kr_dev36) + 50% Blk4 PLS (decay 0.97) + Tikhonov-сглаживание всей кривой прогноза (λ=12), убирающее скачок на границе 6→9 мес.</li>
             </ul>
           </div>
           <div class="note-box">
-            <h3>Разделение ответственности: v2 + ИИ-слой</h3>
+            <h3>Разделение ответственности: v3 + ИИ-слой</h3>
             <ul>
-              <li><strong>Цифры v2 (без ИИ):</strong> <code>data/forecast_report.json</code> рассчитывается чистой эконометрикой и не модифицируется языковой моделью.</li>
-              <li><strong>ИИ-слой:</strong> <code>data/ai_commentary.json</code> читает официальные пресс-релизы и резюме ЦБ РФ, оценивает риторику и интерпретирует драйверы v2.</li>
+              <li><strong>Цифры v3 (без ИИ):</strong> <code>data/forecast_report.json</code> рассчитывается чистой эконометрикой и не модифицируется языковой моделью.</li>
+              <li><strong>ИИ-слой:</strong> <code>data/ai_commentary.json</code> читает официальные пресс-релизы и резюме ЦБ РФ, оценивает риторику и интерпретирует драйверы v3.</li>
               <li><strong>Ограничения:</strong> внеплановые шоки (экстренные заседания) непредсказуемы; макростатистика (ИПЦ, M2, кредиты) выходит с лагом 10–20 дней.</li>
             </ul>
           </div>
