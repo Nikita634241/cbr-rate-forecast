@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Прогноз ключевой ставки ЦБ РФ · v3</title>
-  <link rel="stylesheet" href="interface.css?v=3">
+  <link rel="stylesheet" href="interface.css?v=4">
 </head>
 <body>
   <header class="sitebar">
     <div class="sitebar-title">
       <b>Ключевая ставка ЦБ РФ</b>
-      <span>Модель v3 · Автономный прогноз + ИИ-аналитика</span>
+      <span>Модель v3 · Прогноз и анализ риторики</span>
     </div>
     <div class="sitebar-actions">
       <button type="button" class="btn btn-primary" id="btn-refresh">Обновить с сервера</button>
@@ -24,7 +24,7 @@
         <div class="brand-mark" aria-hidden="true">КС</div>
         <div>
           <b>Прогноз ставки ЦБ</b>
-          <small>M1 · M2 · M3 · v3</small>
+          <small>Модель v3 · ЦБ РФ и MOEX</small>
         </div>
       </div>
 
@@ -44,16 +44,16 @@
     <main class="main" id="main">
       <section class="status-banner" id="status-banner" hidden></section>
       <div id="content">
-        <div class="card empty-state">Загрузка актуального отчёта <code>data/forecast_report.json</code>…</div>
+        <div class="card empty-state">Загрузка актуального отчёта…</div>
       </div>
     </main>
   </div>
 
   <footer class="footer">
-    Статический отчёт на GitHub Pages · Числовой прогноз рассчитывается эконометрикой v3 без ИИ по данным cbr.ru и iss.moex.com · ИИ-комментарий и индекс риторики формируются поверх v3 в GitHub Actions (пн/ср/пт)
+    Прогноз ключевой ставки ЦБ РФ (модель v3) · Данные cbr.ru и iss.moex.com · Автообновление: пн, ср, пт в 09:45 МСК
   </footer>
 
   <div class="chart-tooltip" id="chart-tooltip" role="tooltip" hidden></div>
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

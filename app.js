@@ -24,6 +24,20 @@
     const p = iso.split("-");
     return p.length === 3 ? `${p[2]}.${p[1]}.${p[0]}` : iso;
   };
+  const MONTHS_RU = ["янв", "фев", "мар", "апр", "май", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+  const fmtYmRu = (ym) => {
+    if (!ym || typeof ym !== "string") return "—";
+    const p = ym.split("-");
+    if (p.length !== 2) return ym;
+    const mIdx = Number(p[1]) - 1;
+    return MONTHS_RU[mIdx] ? `${MONTHS_RU[mIdx]} ${p[0]}` : ym;
+  };
+  const fmtDateOrYm = (s) => {
+    if (!s || typeof s !== "string") return "—";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return fmtRuDate(s);
+    if (/^\d{4}-\d{2}$/.test(s)) return fmtYmRu(s);
+    return s;
+  };
   const fmtUtcToMsk = (iso) => {
     if (!iso) return "—";
     const d = new Date(iso);
@@ -113,6 +127,50 @@
     el.hidden = false;
   }
 
+  function dominantProbLabel(p) {
+    if (!p) return "—";
+    const opts = [
+      { key: "hold", label: "Шанс паузы", val: Number(p.hold || 0) },
+      { key: "hike", label: "Шанс повышения", val: Number(p.hike || 0) },
+      { key: "cut", label: "Шанс снижения", val: Number(p.cut || 0) },
+    ];
+    opts.sort((a, b) => b.val - a.val);
+    return `${opts[0].label}: <strong>${Math.round(opts[0].val)}%</strong>`;
+  }
+
+  function formatHorizonLabel(e) {
+    const code = e.horizon_code || "";
+    const leadMap = {
+      M1_3d: `<strong>Ближ. заседание</strong> · ${esc(fmtRuDate(e.target))}`,
+      M1_7d: `За 7 дн. до заседания → ${esc(fmtRuDate(e.target))}`,
+      M1_14d: `За 14 дн. до заседания → ${esc(fmtRuDate(e.target))}`,
+      M1_21d: `За 21 день до заседания → ${esc(fmtRuDate(e.target))}`,
+      M1_30d: `За 30 дн. до заседания → ${esc(fmtRuDate(e.target))}`,
+    };
+    if (leadMap[code]) return leadMap[code];
+    const m = code.match(/^M[23]_(\d+)m$/);
+    const monthsTxt = m ? `+${m[1]} мес.` : (e.period || "").replace(/\s*\(.*$/, "");
+    const noMeet = e.calendar_no_meeting || String(e.period || "").includes("нет заседания");
+    const tag = noMeet ? `<span class="muted-tag">нет заседания</span>` : "";
+    return `<strong>${esc(monthsTxt)}</strong> · ${esc(fmtYmRu(e.target))}${tag}`;
+  }
+
+  function splitEntries(entries) {
+    const list = entries || [];
+    const primaryM1 = list.find((e) => e.horizon_code === "M1_3d") || list.find((e) => e.horizon_code === "M1_7d") || null;
+    const primary = [];
+    const extraLeads = [];
+    list.forEach((e) => {
+      if (e.model === "M1") {
+        if (primaryM1 && e.horizon_code === primaryM1.horizon_code) primary.push(e);
+        else extraLeads.push(e);
+      } else {
+        primary.push(e);
+      }
+    });
+    return { primary, extraLeads };
+  }
+
   function renderSidebarMeta() {
     const r = state.report;
     const el = document.getElementById("sidebar-meta");
@@ -120,9 +178,10 @@
     const okCount = (r.sources || []).filter((s) => s.status === "ok").length;
     const offCount = (r.sources || []).filter((s) => s.status === "offline").length;
     const fbCount = (r.sources || []).filter((s) => s.status === "fallback").length;
+    const totalCount = (r.sources || []).length;
     const srcText = r.mode === "offline"
-      ? `оффлайн (${offCount})`
-      : (fbCount > 0 ? `${okCount}/${r.sources.length} ok (${fbCount} fallback)` : `${okCount}/${r.sources.length} ok`);
+      ? `кэш (${offCount})`
+      : (fbCount > 0 ? `${okCount} из ${totalCount} (${fbCount} резерв)` : `${okCount} из ${totalCount}`);
     const aiRhet = state.ai?.status === "ok" ? state.ai.analysis?.rhetoric : null;
     const rhetRow = aiRhet
       ? `<div class="meta-row"><span>Риторика ЦБ</span><strong><span class="badge ${stanceBadgeClass(aiRhet.stance)}">${esc(aiRhet.stance_label || aiRhet.stance)} (${fmtSignedScore(aiRhet.score)})</span></strong></div>`
@@ -130,8 +189,8 @@
     el.innerHTML = `
       <div class="meta-row"><span>Текущая КС</span><strong>${fmtPct(r.current_kr)}</strong></div>
       <div class="meta-row"><span>Данные на</span><strong>${esc(fmtRuDate(r.data_as_of))}</strong></div>
-      <div class="meta-row"><span>Ближ. заседание</span><strong>${esc(fmtRuDate(r.next_meeting))}</strong></div>
-      <div class="meta-row"><span>Расчёт</span><strong>${esc(fmtUtcToMsk(r.generated_at_utc))}</strong></div>
+      <div class="meta-row"><span>Заседание ЦБ</span><strong>${esc(fmtRuDate(r.next_meeting))}</strong></div>
+      <div class="meta-row"><span>Обновлено</span><strong>${esc(fmtUtcToMsk(r.generated_at_utc))}</strong></div>
       <div class="meta-row"><span>Источники</span><strong>${esc(srcText)}</strong></div>
       ${rhetRow}
     `;
@@ -152,13 +211,10 @@
       return `
         <section class="card ai-card ${accentCls}">
           <div class="card-head ai-card-head">
-            <div>
-              <h2>ИИ-разбор и риторика ЦБ РФ</h2>
-              <p class="card-sub">Модель: ${esc(ai.model || "Google Gemini")} · цифры v3 без изменений</p>
-            </div>
+            <h2>Риторика ЦБ РФ</h2>
             <div class="ai-head-right">
               <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
-              <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Полный разбор →</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Подробнее →</button>
             </div>
           </div>
           <p class="ai-headline">${esc(a.headline)}</p>
@@ -175,10 +231,10 @@
         <section class="card ai-card ai-neutral">
           <div class="card-head ai-card-head">
             <div>
-              <h2>ИИ-разбор и риторика ЦБ РФ</h2>
-              <p class="card-sub">Ссылки на официальные публикации ЦБ РФ уже подключены. Первый ИИ-комментарий появится автоматически после следующего запуска <code>Update Key Rate Forecast</code> в GitHub Actions.</p>
+              <h2>Риторика ЦБ РФ</h2>
+              <p class="card-sub">Первый ИИ-комментарий появится автоматически после следующего обновления по расписанию (пн, ср, пт в 09:45 МСК).</p>
             </div>
-            <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Открыть раздел →</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Подробнее →</button>
           </div>
           ${prLink ? `<div class="ai-meta-bar">${prLink}</div>` : ""}
         </section>`;
@@ -210,11 +266,11 @@
         <section class="card ai-card ai-neutral">
           <div class="card-head">
             <div>
-              <h2>ИИ-аналитика и индекс риторики ЦБ РФ</h2>
-              <p class="card-sub">Ожидание первой генерации комментария через Google Gemini</p>
+              <h2>Анализ риторики ЦБ и сценарии</h2>
+              <p class="card-sub">Ожидание первой генерации комментария</p>
             </div>
           </div>
-          <p class="ai-summary">Запустите вручную рабочий процесс <code>Update Key Rate Forecast</code> в GitHub Actions (или дождитесь расписания пн/ср/пт), чтобы сформировать первый ИИ-отчёт по риторике ЦБ РФ и текущим сигналам модели v3.</p>
+          <p class="ai-summary">Запустите вручную пересчёт в GitHub Actions или дождитесь автоматического обновления (пн, ср, пт в 09:45 МСК), чтобы сформировать разбор риторики ЦБ РФ и сценарии по модели v3.</p>
           ${renderSourceLinks(ai?.sources)}
         </section>`;
     }
@@ -222,7 +278,10 @@
     const a = ai.analysis;
     const rh = a.rhetoric || {};
     const pct = stanceGaugePct(rh.score);
-    const deltaChips = (ai.deltas || []).length
+    const hasDeltas = Array.isArray(ai.deltas) && ai.deltas.length > 0;
+    const whatsChangedText = String(a.whats_changed || "").trim();
+    const showChangedBox = hasDeltas || (whatsChangedText && !whatsChangedText.includes("Нет предыдущего снимка"));
+    const deltaChips = hasDeltas
       ? `<div class="delta-chips">${ai.deltas.slice(0, 12).map((d) => `<span class="delta-chip"><b>${esc(d.label)}:</b> ${esc(d.diff)}</span>`).join("")}</div>`
       : "";
     const quotesHtml = (rh.key_quotes || []).length
@@ -248,8 +307,8 @@
       <section class="card ai-card ${rh.stance === "hawkish" ? "ai-hawkish" : (rh.stance === "dovish" ? "ai-dovish" : "ai-neutral")}">
         <div class="card-head">
           <div>
-            <h2>Синтез и вердикт ИИ</h2>
-            <p class="card-sub">Подготовлено поверх зафиксированных цифр v3 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
+            <h2>Выводы и сопоставление с риторикой ЦБ</h2>
+            <p class="card-sub">Анализ официальных публикаций ЦБ поверх прогноза модели v3 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
           </div>
           <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
         </div>
@@ -257,14 +316,15 @@
         <p class="ai-summary">${esc(a.executive_summary)}</p>
         <div class="note-grid" style="margin-top:14px">
           <div class="note-box">
-            <h3>Модель v3 vs риторика ЦБ</h3>
+            <h3>Модель v3 и риторика ЦБ</h3>
             <p style="margin:0">${esc(a.model_vs_rhetoric || "—")}</p>
           </div>
+          ${showChangedBox ? `
           <div class="note-box">
             <h3>Что изменилось с прошлого расчёта</h3>
-            <p style="margin:0">${esc(a.whats_changed || "—")}</p>
+            <p style="margin:0">${esc(whatsChangedText || "—")}</p>
             ${deltaChips}
-          </div>
+          </div>` : ""}
         </div>
       </section>
 
@@ -304,7 +364,7 @@
         <div class="card-head">
           <div>
             <h2>Три сценария к ближайшему заседанию</h2>
-            <p class="card-sub">Сформированы по сочетанию вероятностей M1 и официальных сигналов ЦБ РФ</p>
+            <p class="card-sub">Построены по вероятностям модели v3 и официальным сигналам ЦБ РФ</p>
           </div>
         </div>
         <div class="scenario-grid">${scenariosHtml}</div>
@@ -322,12 +382,7 @@
       </section>` : ""}
 
       <section class="card ai-footnote">
-        <p style="margin:0 0 6px">${esc(a.disclaimer || "")}</p>
-        <div class="ai-meta-bar">
-          <span>Провайдер: <b>${esc(ai.provider || "—")}</b> · модель: <code>${esc(ai.model || "—")}</code></span>
-          <span>Сформировано: ${esc(fmtUtcToMsk(ai.generated_at_utc))}</span>
-          <span>Источник цифр: <code>data/forecast_report.json</code> (v3)</span>
-        </div>
+        <p style="margin:0">Числовой прогноз рассчитывается эконометрической моделью v3 независимо от ИИ. Обновлено: ${esc(fmtUtcToMsk(ai.generated_at_utc))}.</p>
       </section>`;
   }
 
@@ -337,51 +392,46 @@
     const m2 = findEntry("M2_6m");
     const m3 = findEntry("M3_12m");
     const cards = [
-      { title: `Ближ. заседание (${fmtRuDate(r.next_meeting)})`, e: m1, sub: "Срез 3 дн. до заседания" },
-      { title: `+6 мес. (${m2 ? m2.target : ""})`, e: m2, sub: "Среднесрочная модель M2" },
-      { title: `+12 мес. (${m3 ? m3.target : ""})`, e: m3, sub: "Долгосрочная модель M3" },
-    ].map(({ title, e, sub }) => {
+      { title: `Ближ. заседание · ${fmtRuDate(r.next_meeting)}`, e: m1 },
+      { title: `Через 6 мес. · ${m2 ? fmtYmRu(m2.target) : ""}`, e: m2 },
+      { title: `Через 12 мес. · ${m3 ? fmtYmRu(m3.target) : ""}`, e: m3 },
+    ].map(({ title, e }) => {
       if (!e) return "";
       const mainRg = e.ranges[1];
+      const p = e.probs || {};
       return `
         <article class="kpi-card">
           <div class="kpi-top">
             <span class="kpi-label">${esc(title)}</span>
-            <span class="badge badge-model">${esc(e.model)}</span>
           </div>
           <div class="kpi-value">
             <span class="kpi-num">${fmtPct(e.pred_kr)}</span>
             <span class="badge ${shiftBadgeClass(e.shift_pp)}">${shiftLabel(e.shift_pp)}</span>
           </div>
           <div class="kpi-foot">
-            <span>Осн. коридор: <strong>${fmtPct(mainRg.low_kr)}–${fmtPct(mainRg.high_kr)}</strong> (${mainRg["accuracy_ex22_%"].toFixed(1)}% ex22)</span>
-            <span>Напр. 19–26 / 24–26: <strong>${e["dir3_19_26_%"].toFixed(1)}% / ${e["dir3_24_26_%"].toFixed(1)}%</strong> · ${esc(sub)}</span>
+            <span title="Историческое попадание: ${mainRg["accuracy_ex22_%"].toFixed(1)}% (2024–2026: ${mainRg["accuracy_24_26_%"].toFixed(1)}%)">Рабочий коридор: <strong>${fmtPct(mainRg.low_kr)}–${fmtPct(mainRg.high_kr)}</strong></span>
+            <span title="Вероятности ↓${Number(p.cut || 0).toFixed(1)}% / =${Number(p.hold || 0).toFixed(1)}% / ↑${Number(p.hike || 0).toFixed(1)}% · точность направления: ${e["dir3_19_26_%"].toFixed(1)}%">${dominantProbLabel(p)}</span>
           </div>
         </article>`;
     }).join("");
 
     const d = r.drivers || {};
     const drvItems = [
-      { label: "ОФЗ 3 мес. (z0.25)", val: fmtPct(d.z025), sub: "рыночные ожидания" },
-      { label: "ОФЗ 1 год (z1)", val: fmtPct(d.z1), sub: "спред к 5Y ниже" },
-      { label: "ОФЗ 5 лет (z5)", val: fmtPct(d.z5), sub: `наклон 5Y–1Y: ${fmtSigned(d.slope_5_1)} п.п.` },
-      { label: "RUONIA", val: fmtPct(d.ruonia), sub: "однодневные деньги" },
-      { label: "Топ-10 вклады", val: fmtPct(d.depo_top10), sub: "макс. ставка ЦБ РФ" },
-      { label: "RGBI", val: d.rgbi != null ? Number(d.rgbi).toFixed(2) : "—", sub: "индекс ОФЗ MOEX" },
-      { label: "USD/RUB", val: d.usd != null ? Number(d.usd).toFixed(2) : "—", sub: "официальный курс ЦБ" },
-      { label: `ИПЦ г/г (${d.cpi_ym || "—"})`, val: fmtPct(d.cpi_yoy), sub: "факт Росстата" },
-      { label: `Инфл. ожид. (${d.infl_exp_ym || "—"})`, val: fmtPct(d.infl_exp), sub: "опрос инФОМ" },
+      { label: "ОФЗ 3 мес.", val: fmtPct(d.z025), sub: "краткосрочные ожидания" },
+      { label: "ОФЗ 1 год", val: fmtPct(d.z1), sub: "годовая доходность" },
+      { label: "ОФЗ 5 лет", val: fmtPct(d.z5), sub: `наклон 5Y–1Y: ${fmtSigned(d.slope_5_1)} п.п.` },
+      { label: "RUONIA", val: fmtPct(d.ruonia), sub: "межбанковская ставка" },
+      { label: "Вклады топ-10", val: fmtPct(d.depo_top10), sub: "макс. ставка по ЦБ" },
+      { label: "Индекс ОФЗ (RGBI)", val: d.rgbi != null ? Number(d.rgbi).toFixed(2) : "—", sub: "рынок госдолга MOEX" },
+      { label: "USD / RUB", val: d.usd != null ? Number(d.usd).toFixed(2) : "—", sub: "официальный курс ЦБ" },
+      { label: "Инфляция (ИПЦ г/г)", val: fmtPct(d.cpi_yoy), sub: `Росстат, ${fmtYmRu(d.cpi_ym)}` },
+      { label: "Инфл. ожидания", val: fmtPct(d.infl_exp), sub: `опрос инФОМ, ${fmtYmRu(d.infl_exp_ym)}` },
     ].map((it) => `
       <div class="driver-box">
         <span>${esc(it.label)}</span>
         <strong>${esc(it.val)}</strong>
         <small>${esc(it.sub)}</small>
       </div>`).join("");
-
-    const m1Raw = d.m1_raw_range ? `${fmtSigned(d.m1_raw_range[0])}..${fmtSigned(d.m1_raw_range[1])} п.п.` : "—";
-    const m3Note = d.m3_12m_components
-      ? `M3 +12м складывается из ECM ${fmtSigned(d.m3_12m_components.ecm)} и 4 макро-блоков ${fmtSigned(d.m3_12m_components.blk4)}.`
-      : "";
 
     return `
       <section class="kpi-grid">${cards}</section>
@@ -391,8 +441,8 @@
       <section class="card">
         <div class="card-head">
           <div>
-            <h2>Траектория ставки: история и прогноз с коридорами точности</h2>
-            <p class="card-sub">Факт за 24 мес. (сплошная) → прогноз M2/M3 (пунктир). Наведите курсор на точку для подробностей.</p>
+            <h2>Траектория ключевой ставки</h2>
+            <p class="card-sub">Факт за 18 мес. (сплошная) и прогноз модели v3 на 12 мес. (пунктир). Наведите курсор на точку для подробностей.</p>
           </div>
           <div class="chart-controls">
             <label class="toggle"><input type="checkbox" data-band="wide" ${state.bands.wide ? "checked" : ""}><span class="swatch" style="background:rgba(30,77,64,0.14);border:1px solid #9ab5a8"></span>Широкий (~90%)</label>
@@ -406,8 +456,8 @@
       <section class="card">
         <div class="card-head">
           <div>
-            <h2>Текущие рыночные и макро-драйверы</h2>
-            <p class="card-sub">Сырой сдвиг срезов M1 (3–30 д.): ${esc(m1Raw)}. ${esc(m3Note)}${d.live_macro_note ? " (" + esc(d.live_macro_note) + ")" : ""}</p>
+            <h2>Ключевые индикаторы рынка и макроэкономики</h2>
+            <p class="card-sub">Основные факторы, на которых рассчитан текущий прогноз (данные на ${esc(fmtRuDate(r.data_as_of))}).${d.live_macro_note ? " " + esc(d.live_macro_note) : ""}</p>
           </div>
         </div>
         <div class="drivers-grid">${drvItems}</div>
@@ -519,102 +569,139 @@
       </svg>`;
   }
 
+  function buildForecastRow(e, sepClass) {
+    const p = e.probs;
+    const sep = sepClass ? ` class="${sepClass}"` : "";
+    const dirText = e.calendar_no_meeting ? "план. пауза" : `${e["dir3_19_26_%"].toFixed(1)}%`;
+    const dirTitle = e.calendar_no_meeting
+      ? "В этом месяце нет планового заседания ЦБ"
+      : `2019–2026: ${e["dir3_19_26_%"].toFixed(1)}% · 2024–2026: ${e["dir3_24_26_%"].toFixed(1)}%`;
+    const maeText = e.calendar_no_meeting ? "—" : `${e.mae_ex22_pp.toFixed(2)} п.п.`;
+    const maeTitle = e.calendar_no_meeting
+      ? "Риск изменения ставки в этом месяце только внеплановый"
+      : `Средняя ошибка (MAE): 2019–2026 без весны 2022 — ${e.mae_ex22_pp.toFixed(2)} п.п. · 2024–2026 — ${e.mae_24_26_pp.toFixed(2)} п.п.`;
+    return `
+      <tr${sep}>
+        <td>${formatHorizonLabel(e)}</td>
+        <td class="num"><strong>${fmtPct(e.pred_kr)}</strong></td>
+        <td class="num"><span class="badge ${shiftBadgeClass(e.shift_pp)}">${fmtSigned(e.shift_pp)}</span></td>
+        <td>
+          <div class="prob-bar" title="Снижение / Пауза / Повышение">
+            <span class="prob-cut" style="width:${p.cut}%"></span>
+            <span class="prob-hold" style="width:${p.hold}%"></span>
+            <span class="prob-hike" style="width:${p.hike}%"></span>
+          </div>
+          <div class="prob-text">↓${p.cut.toFixed(1)} / =${p.hold.toFixed(1)} / ↑${p.hike.toFixed(1)}%</div>
+        </td>
+        <td class="num" title="${esc(dirTitle)}">${esc(dirText)}</td>
+        <td class="num" title="${esc(maeTitle)}">${esc(maeText)}</td>
+      </tr>`;
+  }
+
   function renderTable() {
-    const rows = state.report.entries.map((e, idx) => {
-      const prev = idx > 0 ? state.report.entries[idx - 1] : null;
-      const sep = prev && prev.model !== e.model ? ' class="group-sep"' : "";
-      const p = e.probs;
-      const dirText = e.calendar_no_meeting ? "план. пауза" : `${e["dir3_19_26_%"].toFixed(1)}% / ${e["dir3_24_26_%"].toFixed(1)}%`;
-      const msText = e.calendar_no_meeting ? "—" : `${e["move_sign_19_26_%"].toFixed(1)}%`;
-      const maeText = e.calendar_no_meeting ? "внеплан. риск" : `${e.mae_ex22_pp.toFixed(2)} / ${e.mae_24_26_pp.toFixed(2)}`;
-      return `
-        <tr${sep}>
-          <td><strong>${esc(e.period)}</strong></td>
-          <td><span class="badge badge-model">${esc(e.model)}</span></td>
-          <td class="num"><strong>${fmtPct(e.pred_kr)}</strong></td>
-          <td class="num"><span class="badge ${shiftBadgeClass(e.shift_pp)}">${fmtSigned(e.shift_pp)}</span></td>
-          <td>
-            <div class="prob-bar" title="Снижение / Пауза / Повышение">
-              <span class="prob-cut" style="width:${p.cut}%"></span>
-              <span class="prob-hold" style="width:${p.hold}%"></span>
-              <span class="prob-hike" style="width:${p.hike}%"></span>
-            </div>
-            <div class="prob-text">↓${p.cut.toFixed(1)} / =${p.hold.toFixed(1)} / ↑${p.hike.toFixed(1)}%</div>
-          </td>
-          <td class="num">${esc(dirText)}</td>
-          <td class="num">${esc(msText)}</td>
-          <td class="num">${esc(maeText)}</td>
-        </tr>`;
+    const { primary, extraLeads } = splitEntries(state.report.entries);
+    const theadHtml = `
+      <thead>
+        <tr>
+          <th>Горизонт</th>
+          <th class="num">Прогноз</th>
+          <th class="num">Сдвиг</th>
+          <th>Вероятности (↓ / = / ↑)</th>
+          <th class="num">Точность напр.</th>
+          <th class="num">Ср. ошибка</th>
+        </tr>
+      </thead>`;
+    const rows = primary.map((e, idx) => {
+      const prev = idx > 0 ? primary[idx - 1] : null;
+      const sep = prev && prev.model === "M1" && e.model !== "M1" ? "group-sep" : "";
+      return buildForecastRow(e, sep);
     }).join("");
+    const extraHtml = extraLeads.length ? `
+      <details class="extra-leads">
+        <summary>Показать детализацию срезов до заседания (7–30 дн.)</summary>
+        <div class="table-wrap">
+          <table>
+            ${theadHtml}
+            <tbody>${extraLeads.map((e) => buildForecastRow(e, "")).join("")}</tbody>
+          </table>
+        </div>
+      </details>` : "";
 
     return `
       <section class="card">
         <div class="card-head">
           <div>
-            <h2>Сводная таблица прогнозов и точности v3</h2>
-            <p class="card-sub">Все 13 горизонтов: точечный прогноз с шагом ЦБ 0.25 п.п., вероятности направления и вневыборочные метрики Walk-Forward.</p>
+            <h2>Таблица прогнозов</h2>
+            <p class="card-sub">Точечный прогноз с шагом ЦБ 0.25 п.п., вероятности решения и историческая точность.</p>
           </div>
         </div>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr>
-                <th>Период / цель</th>
-                <th>Мод.</th>
-                <th class="num">Прогноз</th>
-                <th class="num">Сдвиг</th>
-                <th>Вероятности (↓ / = / ↑)</th>
-                <th class="num">Напр. 19–26 / 24–26</th>
-                <th class="num">Знак дв.</th>
-                <th class="num">MAE ex22 / 24–26</th>
-              </tr>
-            </thead>
+            ${theadHtml}
             <tbody>${rows}</tbody>
           </table>
         </div>
-        <p class="card-sub" style="margin-top:10px">В месяцах без планового заседания (например, в январе) базовый прогноз — плановая пауза; риск изменения ставки только внеплановый.</p>
+        ${extraHtml}
+        <p class="card-sub" style="margin-top:10px">Точность проверена на периоде 2019–2026 без шока весны 2022 г.; наведите на число, чтобы увидеть срез за 2024–2026 гг. В месяцах без планового заседания базовый прогноз — пауза.</p>
       </section>`;
   }
 
+  function buildRangeRow(e, sepClass) {
+    const sep = sepClass ? ` class="${sepClass}"` : "";
+    const cells = e.ranges.map((rg) => `
+      <td class="range-cell">
+        <strong>${fmtPct(rg.low_kr)}–${fmtPct(rg.high_kr)} <span class="range-rad">±${rg.radius_pp.toFixed(2)}</span></strong>
+        <small title="Без весны 2022: ${rg["accuracy_ex22_%"].toFixed(1)}% · 2024–2026: ${rg["accuracy_24_26_%"].toFixed(1)}% · С учётом 2022: ${rg["accuracy_all_%"].toFixed(1)}%">Попадание: <b>${rg["accuracy_ex22_%"].toFixed(1)}%</b></small>
+      </td>`).join("");
+    return `
+      <tr${sep}>
+        <td>${formatHorizonLabel(e)}<br><small style="color:var(--muted)">Точка: ${fmtPct(e.pred_kr)}</small></td>
+        ${cells}
+      </tr>`;
+  }
+
   function renderRanges() {
-    const rows = state.report.entries.map((e, idx) => {
-      const prev = idx > 0 ? state.report.entries[idx - 1] : null;
-      const sep = prev && prev.model !== e.model ? ' class="group-sep"' : "";
-      const cells = e.ranges.map((rg) => `
-        <td class="range-cell">
-          <strong>${fmtPct(rg.low_kr)}–${fmtPct(rg.high_kr)} <span style="font-weight:400;color:var(--muted)">(±${rg.radius_pp.toFixed(2)})</span></strong>
-          <small>ex22: <b>${rg["accuracy_ex22_%"].toFixed(1)}%</b> · 24–26: ${rg["accuracy_24_26_%"].toFixed(1)}% · с 22: ${rg["accuracy_all_%"].toFixed(1)}%</small>
-        </td>`).join("");
-      return `
-        <tr${sep}>
-          <td><strong>${esc(e.period)}</strong><br><small style="color:var(--muted)">Точка: ${fmtPct(e.pred_kr)}</small></td>
-          <td><span class="badge badge-model">${esc(e.model)}</span></td>
-          ${cells}
-        </tr>`;
+    const { primary, extraLeads } = splitEntries(state.report.entries);
+    const theadHtml = `
+      <thead>
+        <tr>
+          <th>Горизонт</th>
+          <th>Узкий (~50%)</th>
+          <th>Основной (~75%)</th>
+          <th>Широкий (~90%)</th>
+        </tr>
+      </thead>`;
+    const rows = primary.map((e, idx) => {
+      const prev = idx > 0 ? primary[idx - 1] : null;
+      const sep = prev && prev.model === "M1" && e.model !== "M1" ? "group-sep" : "";
+      return buildRangeRow(e, sep);
     }).join("");
+    const extraHtml = extraLeads.length ? `
+      <details class="extra-leads">
+        <summary>Показать детализацию срезов до заседания (7–30 дн.)</summary>
+        <div class="table-wrap">
+          <table>
+            ${theadHtml}
+            <tbody>${extraLeads.map((e) => buildRangeRow(e, "")).join("")}</tbody>
+          </table>
+        </div>
+      </details>` : "";
 
     return `
       <section class="card">
         <div class="card-head">
           <div>
-            <h2>Калиброванные диапазоны значений и фактическая точность попадания</h2>
-            <p class="card-sub">Три строго вложенных конформных коридора вокруг прогноза, откалиброванные по вневыборочным ошибкам 2019–2026 без шока весны 2022 г.</p>
+            <h2>Диапазоны точности</h2>
+            <p class="card-sub">Три вложенных коридора вокруг прогноза, откалиброванные по историческим ошибкам 2019–2026 без шока весны 2022 г. Наведите на процент, чтобы увидеть срез за 2024–2026 гг.</p>
           </div>
         </div>
         <div class="table-wrap">
           <table>
-            <thead>
-              <tr>
-                <th>Период / цель</th>
-                <th>Мод.</th>
-                <th>Узкий (~50%)</th>
-                <th>Основной (~75%)</th>
-                <th>Широкий (~90%)</th>
-              </tr>
-            </thead>
+            ${theadHtml}
             <tbody>${rows}</tbody>
           </table>
         </div>
+        ${extraHtml}
       </section>`;
   }
 
@@ -622,14 +709,13 @@
     const r = state.report;
     const rows = (r.sources || []).map((s) => {
       const cls = s.status === "ok" ? "badge-ok" : (s.status === "offline" ? "badge-hold" : "badge-warn");
-      const lbl = s.status === "ok" ? "OK" : (s.status === "offline" ? "КЭШ" : "FALLBACK");
+      const lbl = s.status === "ok" ? "OK" : (s.status === "offline" ? "КЭШ" : "РЕЗЕРВ");
       return `
-        <tr>
+        <tr title="${esc(s.detail || "")}">
           <td><strong>${esc(s.name)}</strong></td>
           <td><code>${esc(s.provider)}</code></td>
           <td><span class="badge ${cls}">${lbl}</span></td>
-          <td class="num">${esc(s.last_date)}</td>
-          <td>${esc(s.detail)}</td>
+          <td class="num">${esc(fmtDateOrYm(s.last_date))}</td>
         </tr>`;
     }).join("");
 
@@ -637,8 +723,8 @@
       <section class="card">
         <div class="card-head">
           <div>
-            <h2>Статус официальных источников данных</h2>
-            <p class="card-sub">Никаких аналитиков, закрытых API и зарубежных площадок: только cbr.ru и iss.moex.com (включая нефть Brent через фьючерс BR).</p>
+            <h2>Официальные источники данных</h2>
+            <p class="card-sub">Используются только официальные данные cbr.ru и iss.moex.com (включая нефть Brent через фьючерс BR).</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -648,8 +734,7 @@
                 <th>Источник</th>
                 <th>Площадка</th>
                 <th>Статус</th>
-                <th class="num">Последняя дата</th>
-                <th>Детали</th>
+                <th class="num">Актуальность</th>
               </tr>
             </thead>
             <tbody>${rows}</tbody>
@@ -659,23 +744,23 @@
 
       <section class="card">
         <div class="card-head">
-          <h2>Методика и честные ограничения</h2>
+          <h2>Методика и ограничения</h2>
         </div>
         <div class="note-grid">
           <div class="note-box">
-            <h3>Архитектура v3 (согласованная траектория)</h3>
+            <h3>Как работает модель v3</h3>
             <ul>
-              <li><strong>M1 (≤ 1 мес.):</strong> ${esc(r.sample_coverage.model1)} — CrisisHuber(30, RGBI) + SignLAD(14) + WPLS-RGBI + некризисный Softmax (без изменений vs v2).</li>
-              <li><strong>M2 (1–6 мес.):</strong> ${esc(r.sample_coverage.model2)} — 70% знако-ограниченный CurvTay + 30% BlockPLS (decay 0.98) с плавным переходом к M3 на 4–9 мес.</li>
-              <li><strong>M3 (9–12 мес.):</strong> 50% режим-инвариантный ECM (kr_dev36) + 50% Blk4 PLS (decay 0.97) + Tikhonov-сглаживание всей кривой прогноза (λ=12), убирающее скачок на границе 6→9 мес.</li>
+              <li><strong>Ближайшее заседание (до 1 мес.):</strong> оценивает решение по рыночной кривой ОФЗ, ставкам денежного рынка и индексу гособлигаций (${esc(r.sample_coverage.model1)}).</li>
+              <li><strong>Среднесрочный горизонт (1–6 мес.):</strong> сочетает правило денежно-кредитной политики с макроиндикаторами и плавно стыкуется с долгосрочным прогнозом (${esc(r.sample_coverage.model2)}).</li>
+              <li><strong>Долгосрочный горизонт (9–12 мес.):</strong> опирается на долгосрочное равновесие ставки и макрофакторы со сглаживанием всей кривой, чтобы убрать искусственные скачки между сроками.</li>
             </ul>
           </div>
           <div class="note-box">
-            <h3>Разделение ответственности: v3 + ИИ-слой</h3>
+            <h3>Роль ИИ и ограничения</h3>
             <ul>
-              <li><strong>Цифры v3 (без ИИ):</strong> <code>data/forecast_report.json</code> рассчитывается чистой эконометрикой и не модифицируется языковой моделью.</li>
-              <li><strong>ИИ-слой:</strong> <code>data/ai_commentary.json</code> читает официальные пресс-релизы и резюме ЦБ РФ, оценивает риторику и интерпретирует драйверы v3.</li>
-              <li><strong>Ограничения:</strong> внеплановые шоки (экстренные заседания) непредсказуемы; макростатистика (ИПЦ, M2, кредиты) выходит с лагом 10–20 дней.</li>
+              <li><strong>Числовой прогноз без ИИ:</strong> все цифры и коридоры точности рассчитываются детерминированной эконометрикой и не меняются языковой моделью.</li>
+              <li><strong>Анализ риторики ЦБ:</strong> ИИ работает отдельным слоем поверх готового расчёта — читает пресс-релизы и резюме ЦБ, выделяет тональность и сценарии.</li>
+              <li><strong>Ограничения:</strong> внеплановые экстренные решения невозможно предсказать заранее, а официальная макростатистика (инфляция, кредиты, денежная масса) публикуется с лагом 10–20 дней.</li>
             </ul>
           </div>
         </div>
@@ -696,8 +781,8 @@
           if (!e) return;
           const p = e.probs;
           tip.innerHTML = `
-            <strong>${esc(e.target)} (${esc(e.model)})</strong><br>
-            Прогноз: <b>${fmtPct(e.pred_kr)}</b> (${fmtSigned(e.shift_pp)} п.п.)<br>
+            <strong>Прогноз · ${esc(fmtYmRu(e.target))}</strong><br>
+            Ставка: <b>${fmtPct(e.pred_kr)}</b> (${fmtSigned(e.shift_pp)} п.п.)<br>
             ↓${p.cut.toFixed(1)}% / =${p.hold.toFixed(1)}% / ↑${p.hike.toFixed(1)}%<br>
             Узкий: ${fmtPct(e.ranges[0].low_kr)}–${fmtPct(e.ranges[0].high_kr)}<br>
             Основной: ${fmtPct(e.ranges[1].low_kr)}–${fmtPct(e.ranges[1].high_kr)}<br>
