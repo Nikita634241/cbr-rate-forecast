@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import ssl
 import sys
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -33,6 +34,7 @@ import zipfile
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PAGES_DIR = os.path.dirname(SCRIPT_DIR)
 DATA_DIR = os.path.join(PAGES_DIR, "data")
+RU_CA_PEM = os.path.join(PAGES_DIR, "certs", "russian_trusted_ca.pem")
 BASE_GZ = os.path.join(DATA_DIR, "history_base_2013_2026.json.gz")
 LIVE_GZ = os.path.join(DATA_DIR, "live_cache.json.gz")
 OUT_REPORT = os.path.join(DATA_DIR, "forecast_report.json")
@@ -575,9 +577,19 @@ def check_finite(obj, path="root"):
 
 # ------------------ Сетевые парсеры cbr.ru и iss.moex.com ------------------
 
+def _build_ssl_context():
+    ctx = ssl.create_default_context()
+    if os.path.exists(RU_CA_PEM):
+        ctx.load_verify_locations(cafile=RU_CA_PEM)
+    return ctx
+
+
+_SSL_CTX = _build_ssl_context()
+
+
 def _fetch_bytes(url, timeout=25):
     req = urllib.request.Request(url, headers=HTTP_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
         return resp.read()
 
 
