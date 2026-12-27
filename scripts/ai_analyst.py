@@ -5,9 +5,9 @@
 Принципы работы:
 - НЕ изменяет числовой прогноз v2 (data/forecast_report.json остаётся 100% детерминированным).
 - Загружает официальные пресс-релизы и резюме обсуждения ключевой ставки с cbr.ru.
-- Формирует структурированный разбор в data/ai_commentary.json через OpenRouter
-  (OPENROUTER_API_KEY, бесплатный авто-роутер openrouter/free) либо через опциональный
-  BYOK-ключ (LLM_API_KEY / GROQ_API_KEY / GEMINI_API_KEY).
+- Формирует структурированный разбор в data/ai_commentary.json через Google Gemini API
+  (GEMINI_API_KEY, нативный generateContent с автоподбором актуальной Flash-модели) либо
+  через опциональный fallback-ключ (GROQ_API_KEY / LLM_API_KEY).
 - Работает 100% на стандартной библиотеке Python.
 
 Запуск:
@@ -659,24 +659,140 @@ def _dedupe(items):
     return out
 
 
-def _select_provider():
-    if os.environ.get("OPENROUTER_API_KEY"):
-        custom_model = (os.environ.get("OPENROUTER_MODEL") or "").strip()
-        models = (
-            [custom_model, "openrouter/free"]
-            if custom_model
-            else ["openrouter/free", "google/gemma-4-31b-it:free", "openrouter/free"]
-        )
-        return {
-            "provider": "openrouter",
-            "api_key": os.environ["OPENROUTER_API_KEY"],
-            "url": "https://openrouter.ai/api/v1/chat/completions",
-            "models": models,
-            "headers": {
-                "HTTP-Referer": "https://nikita634241.github.io/cbr-rate-forecast/",
-                "X-Title": "CBR Key Rate Forecast v2",
+_GEMINI_EXCLUDED = (
+    "tts", "image", "audio", "live", "native", "embedding",
+    "robotics", "computer-use", "customtools", "vision", "exp", "-001",
+)
+
+
+def _gemini_model_rank(model_id):
+    low = model_id.lower()
+    m = re.match(r"^gemini-(\d+)(?:\.(\d+))?-flash", low)
+    major = int(m.group(1)) if m else 0
+    minor = int(m.group(2)) if (m and m.group(2) is not None) else 0
+    is_lite = 1 if "lite" in low else 0
+    is_preview = 1 if "preview" in low else 0
+    is_dated = 1 if re.search(r"-\d{2}-\d{4}$|-\d{4}-\d{2}-\d{2}$|-\d{3}$", low) else 0
+    return (-major, -minor, is_lite, is_preview, is_dated, model_id)
+
+
+def _discover_gemini_models(api_key):
+    url = "https://generativelanguage.googleapis.com/v1beta/models"
+    req = urllib.request.Request(url, headers={"x-goog-api-key": api_key})
+    try:
+        with urllib.request.urlopen(req, timeout=15, context=_SSL_CTX) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as exc:
+        print(f"[gemini] model discovery failed: {exc}")
+        return []
+
+    candidates = []
+    for item in data.get("models") or []:
+        if not isinstance(item, dict):
+            continue
+        methods = item.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        name = _to_str(item.get("name"))
+        short_id = name.split("/", 1)[1] if name.startswith("models/") else name
+        low = short_id.lower()
+        if not (low.startswith("gemini-") and "flash" in low):
+            continue
+        if any(tok in low for tok in _GEMINI_EXCLUDED):
+            continue
+        candidates.append(short_id)
+
+    candidates = _dedupe(candidates)
+    candidates.sort(key=_gemini_model_rank)
+    return candidates[:6]
+
+
+def _extract_gemini_text(body):
+    cand = (body.get("candidates") or [{}])[0]
+    content = cand.get("content") or {}
+    parts = content.get("parts") or []
+    texts = []
+    for part in parts:
+        if not isinstance(part, dict):
+            continue
+        if part.get("thought") is True:
+            continue
+        if part.get("text"):
+            texts.append(str(part["text"]))
+    return "".join(texts), cand.get("finishReason")
+
+
+def _call_gemini_native(api_key, system_prompt, user_prompt):
+    custom_model = (os.environ.get("GEMINI_MODEL") or "").strip()
+    models = _dedupe(
+        [custom_model]
+        + _discover_gemini_models(api_key)
+        + ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+    )
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": api_key,
+    }
+    total_models = len(models)
+
+    for idx, model in enumerate(models):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        payload = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": {
+                "temperature": 0.25,
+                "maxOutputTokens": 4096,
+                "responseMimeType": "application/json",
             },
         }
+        try:
+            try:
+                body = _post_chat_completion(url, headers, payload, timeout=75)
+            except urllib.error.HTTPError as exc:
+                err_txt = exc.read().decode("utf-8", errors="replace")[:400]
+                if exc.code == 400 and (
+                    "responsemimetype" in err_txt.lower() or "json" in err_txt.lower()
+                ):
+                    payload["generationConfig"].pop("responseMimeType", None)
+                    body = _post_chat_completion(url, headers, payload, timeout=75)
+                else:
+                    print(f"[gemini] {model} HTTP {exc.code}: {err_txt}")
+                    if idx + 1 < total_models:
+                        time.sleep(2)
+                    continue
+
+            content, finish_reason = _extract_gemini_text(body)
+            if not content.strip():
+                print(
+                    f"[gemini] {model} empty content "
+                    f"(finishReason={finish_reason!r}, promptFeedback={body.get('promptFeedback')!r})"
+                )
+                if idx + 1 < total_models:
+                    time.sleep(2)
+                continue
+
+            raw_obj = _extract_json_object(content)
+            analysis = normalize_analysis(raw_obj)
+            return {
+                "provider": "gemini",
+                "model": model,
+                "analysis": analysis,
+            }
+        except urllib.error.HTTPError as exc:
+            err_txt = exc.read().decode("utf-8", errors="replace")[:300]
+            print(f"[gemini] {model} retry HTTP {exc.code}: {err_txt}")
+            if idx + 1 < total_models:
+                time.sleep(2)
+        except Exception as exc:
+            print(f"[gemini] {model} failed: {exc}")
+            if idx + 1 < total_models:
+                time.sleep(2)
+
+    return None
+
+
+def _select_provider():
     if os.environ.get("LLM_API_KEY"):
         return {
             "provider": "custom-llm",
@@ -697,16 +813,22 @@ def _select_provider():
             ]),
             "headers": {},
         }
-    if os.environ.get("GEMINI_API_KEY"):
+    if os.environ.get("OPENROUTER_API_KEY"):
+        custom_model = (os.environ.get("OPENROUTER_MODEL") or "").strip()
+        models = (
+            [custom_model, "openrouter/free"]
+            if custom_model
+            else ["openrouter/free", "google/gemma-4-31b-it:free", "openrouter/free"]
+        )
         return {
-            "provider": "gemini",
-            "api_key": os.environ["GEMINI_API_KEY"],
-            "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-            "models": _dedupe([
-                os.environ.get("GEMINI_MODEL"),
-                "gemini-2.5-flash",
-            ]),
-            "headers": {},
+            "provider": "openrouter",
+            "api_key": os.environ["OPENROUTER_API_KEY"],
+            "url": "https://openrouter.ai/api/v1/chat/completions",
+            "models": models,
+            "headers": {
+                "HTTP-Referer": "https://nikita634241.github.io/cbr-rate-forecast/",
+                "X-Title": "CBR Key Rate Forecast v2",
+            },
         }
     return None
 
@@ -746,11 +868,15 @@ def _extract_message_content(message):
 
 
 def call_llm(system_prompt, user_prompt):
+    gemini_key = os.environ.get("GEMINI_API_KEY")
+    if gemini_key:
+        return _call_gemini_native(gemini_key, system_prompt, user_prompt)
+
     cfg = _select_provider()
     if not cfg:
         print(
             "AI provider token not configured "
-            "(set OPENROUTER_API_KEY, LLM_API_KEY, GROQ_API_KEY, or GEMINI_API_KEY)."
+            "(set GEMINI_API_KEY, GROQ_API_KEY, or LLM_API_KEY)."
         )
         return None
 
