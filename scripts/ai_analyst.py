@@ -86,10 +86,28 @@ def _build_ssl_context():
 _SSL_CTX = _build_ssl_context()
 
 
-def _fetch_text(url, timeout=25):
+def _fetch_text(url, timeout=25, retries=3):
     req = urllib.request.Request(url, headers=HTTP_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-        raw = resp.read()
+    last_exc = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+                raw = resp.read()
+            break
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_exc = exc
+            if attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
+    else:
+        raise last_exc
     for enc in ("utf-8", "cp1251"):
         try:
             return raw.decode(enc)
@@ -327,8 +345,28 @@ def _round_num(val, digits=2):
         return None
 
 
+def _get_active_m1(report):
+    code = report.get("active_m1_code") if isinstance(report, dict) else None
+    if code:
+        e = _find_entry(report, code)
+        if e:
+            return e
+    return (
+        _find_entry(report, "M1_30d")
+        or _find_entry(report, "M1_3d")
+        or _find_entry(report, "M1_7d")
+    )
+
+
+def _fmt_ru_date_short(iso):
+    if not iso or not isinstance(iso, str):
+        return "—"
+    parts = iso.split("-")
+    return f"{parts[2]}.{parts[1]}.{parts[0]}" if len(parts) == 3 else iso
+
+
 def build_model_snapshot(report):
-    m1 = _find_entry(report, "M1_3d") or _find_entry(report, "M1_7d")
+    m1 = _get_active_m1(report)
     m2_3 = _find_entry(report, "M2_3m")
     m2_6 = _find_entry(report, "M2_6m")
     m3_9 = _find_entry(report, "M3_9m")
@@ -339,6 +377,8 @@ def build_model_snapshot(report):
         "current_kr": _round_num(report.get("current_kr"), 2),
         "data_as_of": report.get("data_as_of"),
         "next_meeting": report.get("next_meeting"),
+        "active_m1_code": m1.get("horizon_code") if m1 else None,
+        "days_to_meeting": report.get("days_to_meeting"),
         "m1_pred_kr": _round_num(m1.get("pred_kr"), 2) if m1 else None,
         "m1_raw_shift_pp": _round_num(m1.get("raw_shift_pp"), 2) if m1 else None,
         "m1_probs": dict(m1.get("probs") or {}) if m1 else {},
@@ -428,7 +468,9 @@ def compute_deltas(prev_snap, curr_snap):
 
 def _compact_entries_text(report):
     lines = []
-    wanted = ["M1_3d", "M1_7d", "M1_30d", "M2_1m", "M2_3m", "M2_6m", "M3_9m", "M3_12m"]
+    m1 = _get_active_m1(report)
+    m1_code = m1.get("horizon_code") if m1 else "M1_30d"
+    wanted = _dedupe([m1_code, "M2_1m", "M2_2m", "M2_3m", "M2_6m", "M3_9m", "M3_12m"])
     for code in wanted:
         e = _find_entry(report, code)
         if not e:
@@ -474,10 +516,11 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
         f'  "model_vs_rhetoric": "2-3 предложения: где сигналы {ver} (кривая ОФЗ, RGBI, вклады, макро) совпадают или расходятся с тональностью ЦБ",\n'
         '  "whats_changed": "1-2 предложения: что изменилось по данным/прогнозу с прошлого расчёта (или честно укажи, что это базовый срез без истории изменений)",\n'
         '  "scenarios": [\n'
-        '    {"kind": "base", "name": "Базовый", "rate_label": "например 14.00% (=0.00)", "probability_hint": "ориентир вероятности из M1", "summary": "1-2 предложения", "triggers": ["триггер 1", "триггер 2"]},\n'
-        '    {"kind": "hawkish", "name": "Ястребиный", "rate_label": "...", "probability_hint": "...", "summary": "...", "triggers": ["...", "..."]},\n'
-        '    {"kind": "dovish", "name": "Голубиный", "rate_label": "...", "probability_hint": "...", "summary": "...", "triggers": ["...", "..."]}\n'
+        '    {"kind": "base", "name": "Базовый (пауза)", "rate_label": "заполняется автоматически из активной M1", "probability_hint": "заполняется автоматически из активной M1", "summary": "1-2 предложения строго про ближайшее заседание", "triggers": ["триггер 1", "триггер 2"]},\n'
+        '    {"kind": "hawkish", "name": "Ястребиный (повышение)", "rate_label": "...", "probability_hint": "...", "summary": "...", "triggers": ["...", "..."]},\n'
+        '    {"kind": "dovish", "name": "Голубиный (снижение)", "rate_label": "...", "probability_hint": "...", "summary": "...", "triggers": ["...", "..."]}\n'
         "  ],\n"
+        "  (ВАЖНО: все 3 сценария относятся ТОЛЬКО к ближайшему заседанию, не смешивай их с мартом/другими месяцами.)\n"
         '  "watch_triggers": [\n'
         '    {"factor": "короткое название фактора", "why": "почему важно до следующего заседания"}\n'
         "  ],\n"
@@ -494,7 +537,7 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
     header_block = (
         f"## Снимок эконометрической модели {ver} (НЕ менять)\n"
         f"Дата данных: {curr_snap.get('data_as_of')} | Текущая КС: {curr_snap.get('current_kr')}% | "
-        f"Ближ. заседание: {curr_snap.get('next_meeting')}\n"
+        f"Ближ. заседание: {curr_snap.get('next_meeting')} (через {curr_snap.get('days_to_meeting')} дн., активный вариант M1: {curr_snap.get('active_m1_code')})\n"
         f"{_compact_entries_text(report)}\n\n"
         f"## Текущие драйверы\n"
         f"ОФЗ 3м={d.get('z025')}%, 1г={d.get('z1')}%, 5л={d.get('z5')}%, 10л={d.get('z10')}%, "
@@ -581,7 +624,63 @@ def _to_str(val, default=""):
     return str(val).strip() or default
 
 
-def normalize_analysis(raw_obj):
+def _deterministic_m1_scenarios(scenarios, report):
+    m1 = _get_active_m1(report) if isinstance(report, dict) else None
+    if not m1:
+        return scenarios
+    cur_kr = float(report.get("current_kr", m1.get("pred_kr", 0.0)))
+    pred_kr = float(m1.get("pred_kr", cur_kr))
+    p = m1.get("probs") or {}
+    meet_ru = _fmt_ru_date_short(report.get("next_meeting") or m1.get("target"))
+    p_cut = float(p.get("cut", 0.0))
+    p_hold = float(p.get("hold", 0.0))
+    p_hike = float(p.get("hike", 0.0))
+
+    meta = {
+        "base": {
+            "name": "Базовый (пауза)",
+            "rate_label": f"{cur_kr:.2f}% (пауза)",
+            "probability_hint": f"{p_hold:.1f}% · заседание {meet_ru}",
+            "summary": f"Сохранение ключевой ставки на заседании {meet_ru} на текущем уровне {cur_kr:.2f}%.",
+            "triggers": [],
+        },
+        "hawkish": {
+            "name": "Ястребиный (повышение)",
+            "rate_label": f"{pred_kr:.2f}% и выше" if pred_kr > cur_kr else f"Выше {cur_kr:.2f}%",
+            "probability_hint": f"{p_hike:.1f}% · заседание {meet_ru}",
+            "summary": f"Повышение ключевой ставки на заседании {meet_ru} выше {cur_kr:.2f}%.",
+            "triggers": [],
+        },
+        "dovish": {
+            "name": "Голубиный (снижение)",
+            "rate_label": f"{pred_kr:.2f}% и ниже" if pred_kr < cur_kr else f"Ниже {cur_kr:.2f}%",
+            "probability_hint": f"{p_cut:.1f}% · заседание {meet_ru}",
+            "summary": f"Снижение ключевой ставки на заседании {meet_ru} ниже {cur_kr:.2f}%.",
+            "triggers": [],
+        },
+    }
+
+    by_kind = {}
+    for item in scenarios:
+        if isinstance(item, dict) and item.get("kind") in meta and item["kind"] not in by_kind:
+            by_kind[item["kind"]] = item
+
+    out = []
+    for kind in ("base", "hawkish", "dovish"):
+        src = by_kind.get(kind) or {}
+        d = meta[kind]
+        out.append({
+            "kind": kind,
+            "name": _to_str(src.get("name"), d["name"]),
+            "rate_label": d["rate_label"],
+            "probability_hint": d["probability_hint"],
+            "summary": _to_str(src.get("summary"), d["summary"]),
+            "triggers": list(src.get("triggers") or d["triggers"])[:4],
+        })
+    return out
+
+
+def normalize_analysis(raw_obj, report=None):
     if not isinstance(raw_obj, dict):
         raise ValueError("LLM response JSON must be an object")
 
@@ -618,6 +717,8 @@ def normalize_analysis(raw_obj):
             "summary": _to_str(item.get("summary")),
             "triggers": [_to_str(t) for t in trigs_raw if _to_str(t)][:4],
         })
+
+    scenarios = _deterministic_m1_scenarios(scenarios, report)
 
     wt_raw = raw_obj.get("watch_triggers") if isinstance(raw_obj.get("watch_triggers"), list) else []
     watch_triggers = []
@@ -724,7 +825,7 @@ def _extract_gemini_text(body):
     return "".join(texts), cand.get("finishReason")
 
 
-def _call_gemini_native(api_key, system_prompt, user_prompt):
+def _call_gemini_native(api_key, system_prompt, user_prompt, report=None):
     custom_model = (os.environ.get("GEMINI_MODEL") or "").strip()
     models = _dedupe(
         [custom_model]
@@ -775,7 +876,7 @@ def _call_gemini_native(api_key, system_prompt, user_prompt):
                 continue
 
             raw_obj = _extract_json_object(content)
-            analysis = normalize_analysis(raw_obj)
+            analysis = normalize_analysis(raw_obj, report=report)
             return {
                 "provider": "gemini",
                 "model": model,
@@ -869,10 +970,10 @@ def _extract_message_content(message):
     return str(content)
 
 
-def call_llm(system_prompt, user_prompt):
+def call_llm(system_prompt, user_prompt, report=None):
     gemini_key = os.environ.get("GEMINI_API_KEY")
     if gemini_key:
-        return _call_gemini_native(gemini_key, system_prompt, user_prompt)
+        return _call_gemini_native(gemini_key, system_prompt, user_prompt, report=report)
 
     cfg = _select_provider()
     if not cfg:
@@ -944,7 +1045,7 @@ def call_llm(system_prompt, user_prompt):
                     continue
 
             raw_obj = _extract_json_object(content)
-            analysis = normalize_analysis(raw_obj)
+            analysis = normalize_analysis(raw_obj, report=report)
             actual_model = _to_str(body.get("model"), model)
             return {
                 "provider": cfg["provider"],
@@ -1006,11 +1107,16 @@ def _write_json(path, obj):
 
 
 def _skip_key(data_as_of, latest_pr_url, latest_sum_url, snap):
+    p = snap.get("m1_probs") or {}
     return (
         data_as_of,
         latest_pr_url,
         latest_sum_url,
+        snap.get("active_m1_code"),
         snap.get("m1_pred_kr"),
+        p.get("cut"),
+        p.get("hold"),
+        p.get("hike"),
         snap.get("m2_6m_pred_kr"),
         snap.get("m3_12m_pred_kr"),
     )
@@ -1095,7 +1201,7 @@ def main(argv=None):
             print("AI commentary is already up to date; skipping LLM call.")
             return 0
 
-    result = call_llm(system_prompt, user_prompt)
+    result = call_llm(system_prompt, user_prompt, report=report)
     if not result:
         if isinstance(prev_ai, dict) and prev_ai.get("status") == "ok":
             print("LLM call failed; preserving existing valid ai_commentary.json.", file=sys.stderr)

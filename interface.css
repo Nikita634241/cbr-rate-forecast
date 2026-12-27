@@ -890,6 +890,31 @@ tr.group-sep td {
   border-bottom: none;
 }
 
+.chart-svg .pt {
+  cursor: pointer;
+}
+
+.chart-svg .pt:focus {
+  outline: none;
+}
+
+.chart-svg .pt:focus-visible {
+  stroke: var(--accent);
+  stroke-width: 3px;
+  r: 6;
+}
+
+.stale-notice {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  background: var(--warn-soft);
+  border: 1px solid #ecd19a;
+  color: var(--warn);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
 /* Responsive */
 @media (max-width: 980px) {
   .layout {

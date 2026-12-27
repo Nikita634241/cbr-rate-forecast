@@ -561,47 +561,148 @@ def eval_metrics(y_true, y_pred, mask=None, shock_mask=None):
         1 for a, b in zip(yt, yp)
         if (to_class(a) == 0 and to_class(b) == 2) or (to_class(a) == 2 and to_class(b) == 0)
     )
-    non_shock_ae = [e for e, is_sh in zip(ae, sm) if not is_sh] if sm is not None else ae
-    mae_ex22 = sum(non_shock_ae) / len(non_shock_ae) if non_shock_ae else mae
-    sorted_ae = sorted(non_shock_ae) if non_shock_ae else sorted(ae)
+    if sm is not None:
+        ns_idx = [i for i, is_sh in enumerate(sm) if not is_sh]
+    else:
+        ns_idx = list(range(n))
+    if not ns_idx:
+        ns_idx = list(range(n))
+    non_shock_ae = [ae[i] for i in ns_idx]
+    mae_ex22 = sum(non_shock_ae) / len(non_shock_ae)
+    dir3_ex22 = 100.0 * sum(1 for i in ns_idx if to_class(yt[i]) == to_class(yp[i])) / len(ns_idx)
+    moves_ex22 = [(yt[i], yp[i]) for i in ns_idx if abs(yt[i]) >= 0.25]
+    move_sign_ex22 = (
+        100.0 * sum(1 for a, b in moves_ex22 if (a > 0 and b > 0) or (a < 0 and b < 0)) / len(moves_ex22)
+        if moves_ex22 else 0.0
+    )
+    sorted_ae = sorted(non_shock_ae)
     q80 = sorted_ae[int(0.80 * (len(sorted_ae) - 1))]
     return {
         "n": n, "mae": round(mae, 2), "rmse": round(rmse, 2), "mae_ex22": round(mae_ex22, 2),
         "exact": round(exact, 1), "hit_025": round(hit_025, 1), "hit_05": round(hit_05, 1),
-        "hit_10": round(hit_10, 1), "hit_20": round(hit_20, 1), "dir3": round(dir3, 1),
-        "move_sign": round(move_sign, 1), "n_moves": len(moves),
-        "blunders": blunders, "q80_band": round(q80, 2),
+        "hit_10": round(hit_10, 1), "hit_20": round(hit_20, 1),
+        "dir3": round(dir3, 1), "dir3_ex22": round(dir3_ex22, 1),
+        "move_sign": round(move_sign, 1), "move_sign_ex22": round(move_sign_ex22, 1),
+        "n_moves": len(moves), "blunders": blunders, "q80_band": round(q80, 2),
     }
+
+
+def _norm_cdf(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _probs_from_residuals(center_shift, errs_ex22, band=0.125, sigma=0.25):
+    if not errs_ex22:
+        if center_shift > band:
+            return [0.0, 0.0, 1.0]
+        if center_shift < -band:
+            return [1.0, 0.0, 0.0]
+        return [0.0, 1.0, 0.0]
+    p_cut = 0.0
+    p_hike = 0.0
+    for e in errs_ex22:
+        mu = center_shift + e
+        p_cut += _norm_cdf((-band - mu) / sigma)
+        p_hike += 1.0 - _norm_cdf((band - mu) / sigma)
+    n = float(len(errs_ex22))
+    p_cut /= n
+    p_hike /= n
+    p_hold = max(0.0, 1.0 - p_cut - p_hike)
+    return [p_cut, p_hold, p_hike]
+
+
+def _round_probs_100(probs_01):
+    vals = [max(0.0, float(v)) for v in probs_01]
+    s = sum(vals)
+    if s <= 0.0:
+        vals = [0.0, 1.0, 0.0]
+    else:
+        vals = [v / s for v in vals]
+    scaled = [v * 1000.0 for v in vals]
+    floors = [int(math.floor(x)) for x in scaled]
+    rem = 1000 - sum(floors)
+    order = sorted(range(3), key=lambda i: (scaled[i] - floors[i], vals[i]), reverse=True)
+    for i in range(rem):
+        floors[order[i % 3]] += 1
+    return {
+        "cut": round(floors[0] / 10.0, 1),
+        "hold": round(floors[1] / 10.0, 1),
+        "hike": round(floors[2] / 10.0, 1),
+    }
+
+
+def _nested_radii(abs_errs, levels=(0.50, 0.75, 0.90)):
+    sorted_e = sorted(abs_errs)
+    n = len(sorted_e)
+    radii = []
+    prev_r = None
+    for p in levels:
+        idx = min(n - 1, max(0, math.ceil((n + 1) * p) - 1))
+        r = max(0.25, math.ceil(sorted_e[idx] * 4.0 - 1e-9) / 4.0)
+        if prev_r is not None and r <= prev_r:
+            r = round(prev_r + 0.25, 2)
+        prev_r = r
+        radii.append(round(r, 2))
+    return radii
 
 
 def build_confidence_ranges(
     pred_kr, y_true, y_pred, mask_24, shock_mask, levels=(0.50, 0.75, 0.90), floor_kr=4.0
 ):
     abs_err_all = [abs(a - b) for a, b in zip(y_true, y_pred)]
-    abs_err_ex22 = (
-        [e for e, sh in zip(abs_err_all, shock_mask) if not sh]
-        if shock_mask is not None else list(abs_err_all)
-    )
-    abs_err_24 = [e for e, ok in zip(abs_err_all, mask_24) if ok]
-    sorted_ex = sorted(abs_err_ex22)
-    n_ex = len(sorted_ex)
+    n_all = len(abs_err_all)
+    is_sh_list = list(shock_mask) if shock_mask is not None else [False] * n_all
+    ex_indices = [i for i in range(n_all) if not is_sh_list[i]]
+    if not ex_indices:
+        ex_indices = list(range(n_all))
+    abs_err_ex22 = [abs_err_all[i] for i in ex_indices]
+    n_ex = len(abs_err_ex22)
+
+    live_radii = _nested_radii(abs_err_ex22, levels=levels)
+
+    # Честное leave-one-out покрытие по ex22 (радиус не видит проверяемую точку)
+    loo_radii_by_orig = {}
+    if n_ex > 1:
+        for pos, orig_i in enumerate(ex_indices):
+            sample = abs_err_ex22[:pos] + abs_err_ex22[pos + 1:]
+            loo_radii_by_orig[orig_i] = _nested_radii(sample, levels=levels)
+    else:
+        for orig_i in ex_indices:
+            loo_radii_by_orig[orig_i] = live_radii
+
+    # Каузальное expanding-window покрытие по 2024–2026
+    causal_radii_by_orig = {}
+    for i in range(n_all):
+        if not mask_24[i]:
+            continue
+        prior_ex = [abs_err_all[j] for j in range(i) if not is_sh_list[j]]
+        if len(prior_ex) >= 10:
+            causal_radii_by_orig[i] = _nested_radii(prior_ex, levels=levels)
+        else:
+            causal_radii_by_orig[i] = loo_radii_by_orig.get(i, live_radii)
+
     ranges = []
-    prev_r = None
-    for tier, p in zip(["Узкий", "Основной", "Широкий"], levels):
-        idx = min(n_ex - 1, math.ceil((n_ex + 1) * p) - 1)
-        r = max(0.25, math.ceil(sorted_ex[idx] * 4.0 - 1e-9) / 4.0)
-        if prev_r is not None and r <= prev_r:
-            r = round(prev_r + 0.25, 2)
-        prev_r = r
+    idx_24 = [i for i in range(n_all) if mask_24[i]]
+    for ti, (tier, p) in enumerate(zip(["Узкий", "Основной", "Широкий"], levels)):
+        r = live_radii[ti]
+        hit_ex = sum(1 for orig_i in ex_indices if abs_err_all[orig_i] <= loo_radii_by_orig[orig_i][ti] + 1e-6)
+        hit_all = sum(
+            1 for i in range(n_all)
+            if abs_err_all[i] <= loo_radii_by_orig.get(i, live_radii)[ti] + 1e-6
+        )
+        hit_24 = sum(
+            1 for i in idx_24
+            if abs_err_all[i] <= causal_radii_by_orig[i][ti] + 1e-6
+        )
         ranges.append({
             "tier": tier,
             "target_level_%": int(round(p * 100)),
             "radius_pp": round(r, 2),
             "low_kr": round(max(floor_kr, pred_kr - r), 2),
             "high_kr": round(pred_kr + r, 2),
-            "accuracy_ex22_%": round(100.0 * sum(1 for e in abs_err_ex22 if e <= r + 1e-6) / len(abs_err_ex22), 1),
-            "accuracy_all_%": round(100.0 * sum(1 for e in abs_err_all if e <= r + 1e-6) / len(abs_err_all), 1),
-            "accuracy_24_26_%": round(100.0 * sum(1 for e in abs_err_24 if e <= r + 1e-6) / len(abs_err_24), 1),
+            "accuracy_ex22_%": round(100.0 * hit_ex / n_ex, 1),
+            "accuracy_all_%": round(100.0 * hit_all / n_all, 1),
+            "accuracy_24_26_%": round(100.0 * hit_24 / len(idx_24), 1) if idx_24 else 0.0,
         })
     return ranges
 
@@ -630,10 +731,26 @@ def _build_ssl_context():
 _SSL_CTX = _build_ssl_context()
 
 
-def _fetch_bytes(url, timeout=25):
+def _fetch_bytes(url, timeout=25, retries=3):
     req = urllib.request.Request(url, headers=HTTP_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
-        return resp.read()
+    last_exc = None
+    for attempt in range(retries):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=_SSL_CTX) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            last_exc = exc
+            if exc.code in (429, 500, 502, 503, 504) and attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError) as exc:
+            last_exc = exc
+            if attempt + 1 < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
+    raise last_exc
 
 
 def _col_idx(ref):
@@ -693,11 +810,17 @@ def _read_xlsx_grid(raw_bytes, sheet_match, exact=False):
 
 def _parse_kr_html(html):
     out = {}
-    for dt_s, val_s in re.findall(
-        r"<tr>\s*<td>(\d{2}\.\d{2}\.\d{4})</td>\s*<td>([\d,]+)</td>\s*</tr>", html
-    ):
-        d, m, y = dt_s.split(".")
-        out[f"{y}-{m}-{d}"] = parse_float(val_s)
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.S | re.I):
+        cells = [
+            re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", c)).strip()
+            for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S | re.I)
+        ]
+        if len(cells) >= 2 and re.match(r"^\d{2}\.\d{2}\.\d{4}$", cells[0]):
+            d, m, y = cells[0].split(".")
+            try:
+                out[f"{y}-{m}-{d}"] = parse_float(cells[1])
+            except ValueError:
+                continue
     return out
 
 
@@ -1272,7 +1395,7 @@ def build_merged_bundles(base, live_cache, as_of_limit=None, offline=False):
     ie_by_ym = {}
     cur = "2013-03"
     last_ie = None
-    end_ie_ym = max(live_ym, "2026-12")
+    end_ie_ym = live_ym
     while cur <= end_ie_ym:
         if cur in ie_raw_exp:
             last_ie = ie_raw_exp[cur]
@@ -1292,26 +1415,38 @@ def build_merged_bundles(base, live_cache, as_of_limit=None, offline=False):
         "cpi_by_ym": cpi_map, "ie_by_ym": ie_by_ym,
     }
 
-    # Помесячная база: 2013-09..2026-11 неизменны (паритет v2)
+    # Помесячная база: 2013-09..2026-11 неизменны (при --as-of строго <= live_ym)
     mb_raw = dict(base["mb_raw"])
     mb_raw.update(live_cache.get("mb_raw_extra", {}))
+    if as_of_limit is not None:
+        mb_raw = {ym: v for ym, v in mb_raw.items() if ym <= live_ym}
     mb_yoy = {
         ym: 100.0 * (val / mb_raw[shift_ym(ym, -12)] - 1.0)
         for ym, val in mb_raw.items()
         if shift_ym(ym, -12) in mb_raw
     }
 
-    m2_lvl = live_cache.get("m2_lvl_extra", {})
-    m0_lvl = live_cache.get("m0_lvl_extra", {})
-    fx_yoy = live_cache.get("credit_fx_yoy_extra", {})
+    m2_lvl = dict(live_cache.get("m2_lvl_extra", {}))
+    m0_lvl = dict(live_cache.get("m0_lvl_extra", {}))
+    fx_yoy = dict(live_cache.get("credit_fx_yoy_extra", {}))
+    if as_of_limit is not None:
+        m2_lvl = {ym: v for ym, v in m2_lvl.items() if ym <= live_ym}
+        m0_lvl = {ym: v for ym, v in m0_lvl.items() if ym <= live_ym}
+        fx_yoy = {ym: v for ym, v in fx_yoy.items() if ym <= live_ym}
 
     base_by_ym = {r["ym"]: dict(r) for r in base["monthly_base"]}
-    wrows = [dict(r) for r in base["monthly_base"] if r["ym"] < "2026-12"]
+    base_cut_ym = min(live_ym, "2026-12")
+    wrows = [dict(r) for r in base["monthly_base"] if r["ym"] < base_cut_ym]
 
     def _build_or_refresh_month(ym):
         row = dict(base_by_ym[ym]) if ym in base_by_ym else {c: None for c in MONTHLY_COLS}
         row["ym"] = ym
-        use_live_refresh = (not offline) or (live_date > "2026-12-22") or (ym > "2026-12")
+        use_live_refresh = (
+            (not offline)
+            or (live_date > "2026-12-22")
+            or (ym > "2026-12")
+            or (live_date < "2026-12-22" and ym == live_ym)
+        )
         if not use_live_refresh and ym in base_by_ym:
             return row
 
@@ -1367,8 +1502,8 @@ def build_merged_bundles(base, live_cache, as_of_limit=None, offline=False):
                 row[col] = val
         return row
 
-    cur_ym = "2026-12"
-    while cur_ym <= max(live_ym, "2026-12"):
+    cur_ym = base_cut_ym
+    while cur_ym <= live_ym:
         wrows.append(_build_or_refresh_month(cur_ym))
         cur_ym = shift_ym(cur_ym, 1)
 
@@ -1618,8 +1753,6 @@ def _m1_fit_and_predict(train_rows, target_row):
     return {"ens_raw": pe_raw, "champ": _gate_decision(pe_raw, probs), "probs": probs}
 
 
-def _m2_fit_and_predict(train_rows, train_y, target_row, h):
-    cy, dh = M2_CLIP_MAP[h], M2_DELTA_MAP[h]
 def _m2_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
     cy, dh = CLIP_ALL[h], DELTA_ALL[h]
     m_ct = WeightedHuberElasticNet(
@@ -1674,9 +1807,21 @@ def _m3_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
 def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources, live_ffill_note=None):
     completed_meetings = [
         m for m in all_meetings
-        if m < live_date and (m <= "2026-12-18" or daily["kr"].dates[-1] >= add_days(m, 3))
+        if m < live_date and daily["kr"].dates[-1] >= add_days(m, 3)
     ]
     next_meeting = next((m for m in all_meetings if m > live_date), "2027-02-12")
+    days_to_meeting = (datetime.date.fromisoformat(next_meeting) - datetime.date.fromisoformat(live_date)).days
+    if days_to_meeting <= 5:
+        active_m1_code = "M1_3d"
+    elif days_to_meeting <= 10:
+        active_m1_code = "M1_7d"
+    elif days_to_meeting <= 17:
+        active_m1_code = "M1_14d"
+    elif days_to_meeting <= 25:
+        active_m1_code = "M1_21d"
+    else:
+        active_m1_code = "M1_30d"
+    m1_out_of_domain = days_to_meeting > 35
     meet_dy = {
         md: round(kr_after_meeting(daily["kr"], md) - daily["kr"].at_or_before(md), 4)
         for md in completed_meetings
@@ -1734,12 +1879,10 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "pred_kr": pred_kr,
             "shift_pp": round(live_out["champ"], 2),
             "raw_shift_pp": round(live_out["ens_raw"], 2),
-            "probs": {
-                "cut": round(live_out["probs"][0] * 100.0, 1),
-                "hold": round(live_out["probs"][1] * 100.0, 1),
-                "hike": round(live_out["probs"][2] * 100.0, 1),
-            },
+            "probs": _round_probs_100(live_out["probs"]),
+            "probs_source": "m1_softmax",
             "dir3_19_26_%": m19["dir3"],
+            "dir3_ex22_19_26_%": m19["dir3_ex22"],
             "dir3_24_26_%": m24["dir3"],
             "move_sign_19_26_%": m19["move_sign"],
             "move_sign_24_26_%": m24["move_sign"],
@@ -1752,6 +1895,8 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "ranges": ranges,
         })
 
+    active_m1_entry = next((e for e in entries if e["horizon_code"] == active_m1_code), entries[-1])
+
     # ---- M2 & M3 v3 (плавная стыковка 4..9м + Tikhonov-сглаживание кривой) ----
     mfeats, ffill_note = build_monthly_features(wrows, mb_yoy, allow_live_macro_ffill=True)
     if ffill_note:
@@ -1760,6 +1905,8 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
     ym_by_idx = {i: wrows[i]["ym"] for i in range(len(wrows))}
     feb22_idx = next(i for i, r in enumerate(wrows) if r["ym"] == "2022-02")
     f_now = mfeats[-1]
+    if f_now["ym"] > live_date[:7]:
+        raise ValueError(f"Future monthly feature {f_now['ym']} > {live_date[:7]}")
     eval_mfeats = [f for f in mfeats if f["ym"] >= "2019-06"]
     live_ym = f_now["ym"]
     if live_ym not in {f["ym"] for f in eval_mfeats}:
@@ -1847,6 +1994,8 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             return [(1.0 - wm3) * p2[k] + wm3 * p3[k] for k in range(3)]
         return p2 if p2 is not None else p3
 
+    prev_entry = None
+    next_meeting_ym = next_meeting[:7]
     for h in [1, 2, 3, 4, 5, 6]:
         shock_yms = {f["ym"] for f, _ in samples_by_h[h] if f["idx"] < feb22_idx <= f["idx"] + h}
         y_true, is24, is_sh, yp = [], [], [], []
@@ -1863,46 +2012,105 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
+        errs_ex22 = [a - b for a, b, sh in zip(y_true, yp, is_sh) if not sh]
         live_raw = reconciled_by_ym[live_ym][h]
         live_step = round_cbr(live_raw, dz=0.20 if h == 1 else 0.15)
-        live_probs = _blend_live_probs(h)
+        unanchored_pred_kr = round(f_now["kr"] + live_step, 2)
         target_ym = shift_ym(f_now["ym"], h)
         has_meeting = _has_meeting_ym(target_ym)
+        anchored_to_m1 = False
+        calendar_carry_forward = False
+        is_calendar_assumption = False
+        no_meeting_sample_n = None
+        probs_source = "curve_residuals"
 
         if h == 1 and not has_meeting:
             d_eff = 0.0
-            probs_eff = {"cut": 2.0, "hold": 96.0, "hike": 2.0}
             no_meet = True
+            is_calendar_assumption = True
+            probs_source = "empirical_no_meeting"
             pred_kr = round(f_now["kr"], 2)
-            ranges = [
-                {"tier": "Узкий", "target_level_%": 50, "radius_pp": 0.0, "low_kr": pred_kr, "high_kr": pred_kr, "accuracy_ex22_%": 96.0, "accuracy_all_%": 96.0, "accuracy_24_26_%": 96.0},
-                {"tier": "Основной", "target_level_%": 75, "radius_pp": 0.25, "low_kr": round(max(4.0, pred_kr - 0.25), 2), "high_kr": round(pred_kr + 0.25, 2), "accuracy_ex22_%": 97.0, "accuracy_all_%": 97.0, "accuracy_24_26_%": 97.0},
-                {"tier": "Широкий", "target_level_%": 90, "radius_pp": 0.5, "low_kr": round(max(4.0, pred_kr - 0.5), 2), "high_kr": round(pred_kr + 0.5, 2), "accuracy_ex22_%": 98.0, "accuracy_all_%": 98.0, "accuracy_24_26_%": 98.0},
-            ]
+            nm_y, nm_sh, nm_24 = [], [], []
+            for f, dy in samples_by_h[1]:
+                if f["ym"] < "2019-06":
+                    continue
+                t_mo = int(ym_by_idx[f["idx"] + 1].split("-")[1])
+                if t_mo in MEET_MONTHS:
+                    continue
+                nm_y.append(dy)
+                nm_sh.append(f["ym"] in shock_yms)
+                nm_24.append(f["ym"] >= "2024-01")
+            no_meeting_sample_n = len(nm_y)
+            if nm_y:
+                cnts = [0, 0, 0]
+                for v in nm_y:
+                    cnts[to_class(v)] += 1
+                probs_eff = _round_probs_100([(c + 0.5) / (len(nm_y) + 1.5) for c in cnts])
+                nm_ex_abs = [abs(v) for v, sh in zip(nm_y, nm_sh) if not sh]
+                nm_all_abs = [abs(v) for v in nm_y]
+                nm_24_abs = [abs(v) for v, ok in zip(nm_y, nm_24) if ok]
+                ranges = []
+                for tier, lvl, rad in [("Узкий", 50, 0.0), ("Основной", 75, 0.25), ("Широкий", 90, 0.5)]:
+                    ranges.append({
+                        "tier": tier,
+                        "target_level_%": lvl,
+                        "radius_pp": rad,
+                        "low_kr": round(max(4.0, pred_kr - rad), 2),
+                        "high_kr": round(pred_kr + rad, 2),
+                        "accuracy_ex22_%": round(100.0 * sum(1 for e in nm_ex_abs if e <= rad + 1e-6) / len(nm_ex_abs), 1) if nm_ex_abs else 0.0,
+                        "accuracy_all_%": round(100.0 * sum(1 for e in nm_all_abs if e <= rad + 1e-6) / len(nm_all_abs), 1),
+                        "accuracy_24_26_%": round(100.0 * sum(1 for e in nm_24_abs if e <= rad + 1e-6) / len(nm_24_abs), 1) if nm_24_abs else 0.0,
+                    })
+            else:
+                probs_eff = {"cut": 0.0, "hold": 100.0, "hike": 0.0}
+                ranges = [
+                    {"tier": "Узкий", "target_level_%": 50, "radius_pp": 0.0, "low_kr": pred_kr, "high_kr": pred_kr, "accuracy_ex22_%": 0.0, "accuracy_all_%": 0.0, "accuracy_24_26_%": 0.0},
+                    {"tier": "Основной", "target_level_%": 75, "radius_pp": 0.25, "low_kr": round(max(4.0, pred_kr - 0.25), 2), "high_kr": round(pred_kr + 0.25, 2), "accuracy_ex22_%": 0.0, "accuracy_all_%": 0.0, "accuracy_24_26_%": 0.0},
+                    {"tier": "Широкий", "target_level_%": 90, "radius_pp": 0.5, "low_kr": round(max(4.0, pred_kr - 0.5), 2), "high_kr": round(pred_kr + 0.5, 2), "accuracy_ex22_%": 0.0, "accuracy_all_%": 0.0, "accuracy_24_26_%": 0.0},
+                ]
+        elif has_meeting and target_ym == next_meeting_ym:
+            d_eff = active_m1_entry["shift_pp"]
+            pred_kr = active_m1_entry["pred_kr"]
+            probs_eff = dict(active_m1_entry["probs"])
+            ranges = [dict(rg) for rg in active_m1_entry["ranges"]]
+            no_meet = False
+            anchored_to_m1 = True
+            probs_source = f"anchored_{active_m1_code}"
+        elif not has_meeting and prev_entry is not None:
+            d_eff = prev_entry["shift_pp"]
+            pred_kr = prev_entry["pred_kr"]
+            probs_eff = dict(prev_entry["probs"])
+            ranges = [dict(rg) for rg in prev_entry["ranges"]]
+            no_meet = True
+            calendar_carry_forward = True
+            probs_source = "carry_forward_no_meeting"
         else:
             d_eff = live_step
-            probs_eff = {
-                "cut": round(live_probs[0] * 100.0, 1),
-                "hold": round(live_probs[1] * 100.0, 1),
-                "hike": round(live_probs[2] * 100.0, 1),
-            }
-            no_meet = False
             pred_kr = round(f_now["kr"] + d_eff, 2)
+            probs_eff = _round_probs_100(_probs_from_residuals(live_raw, errs_ex22, band=0.125, sigma=0.25))
             ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
+            no_meet = False
 
         meet_tag = " (заседание)" if has_meeting else " (нет заседания)"
-        entries.append({
+        entry = {
             "period": f"+{h} мес. ({target_ym}){meet_tag}",
             "horizon_code": f"M2_{h}m",
             "model": "M2",
             "target": target_ym,
             "has_meeting": has_meeting,
             "calendar_no_meeting": no_meet,
+            "is_calendar_assumption": is_calendar_assumption,
+            "calendar_carry_forward": calendar_carry_forward,
+            "anchored_to_m1": anchored_to_m1,
+            "unanchored_m2_pred_kr": unanchored_pred_kr,
+            "no_meeting_sample_n": no_meeting_sample_n,
             "pred_kr": pred_kr,
             "shift_pp": round(d_eff, 2),
             "raw_shift_pp": round(live_raw, 2),
             "probs": probs_eff,
+            "probs_source": probs_source,
             "dir3_19_26_%": m19["dir3"],
+            "dir3_ex22_19_26_%": m19["dir3_ex22"],
             "dir3_24_26_%": m24["dir3"],
             "move_sign_19_26_%": m19["move_sign"],
             "move_sign_24_26_%": m24["move_sign"],
@@ -1913,7 +2121,9 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "blunders_19_26": m19["blunders"],
             "blunders_24_26": m24["blunders"],
             "ranges": ranges,
-        })
+        }
+        entries.append(entry)
+        prev_entry = entry
 
     for h in [9, 12]:
         shock_yms = {f["ym"] for f, _ in samples_by_h[h] if f["idx"] < feb22_idx <= f["idx"] + h}
@@ -1931,30 +2141,30 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
 
         m19 = eval_metrics(y_true, yp, shock_mask=is_sh)
         m24 = eval_metrics(y_true, yp, mask=is24)
+        errs_ex22 = [a - b for a, b, sh in zip(y_true, yp, is_sh) if not sh]
         live_raw = reconciled_by_ym[live_ym][h]
         live_step = round_cbr(live_raw, dz=0.15)
-        live_probs = _blend_live_probs(h)
         target_ym = shift_ym(f_now["ym"], h)
+        has_m = _has_meeting_ym(target_ym)
+        meet_tag = " (заседание)" if has_m else " (нет заседания)"
         pred_kr = round(f_now["kr"] + live_step, 2)
         ranges = build_confidence_ranges(pred_kr, y_true, yp, is24, is_sh)
         entries.append({
-            "period": f"+{h} мес. ({target_ym}) (заседание)",
+            "period": f"+{h} мес. ({target_ym}){meet_tag}",
             "horizon_code": f"M3_{h}m",
             "model": "M3",
             "target": target_ym,
-            "has_meeting": _has_meeting_ym(target_ym),
-            "calendar_no_meeting": False,
+            "has_meeting": has_m,
+            "calendar_no_meeting": not has_m,
             "pred_kr": pred_kr,
             "shift_pp": round(live_step, 2),
             "raw_shift_pp": round(live_raw, 2),
             "d_ecm": m3_comps[f"{h}m"]["ecm"],
             "d_blk4": m3_comps[f"{h}m"]["blk4"],
-            "probs": {
-                "cut": round(live_probs[0] * 100.0, 1),
-                "hold": round(live_probs[1] * 100.0, 1),
-                "hike": round(live_probs[2] * 100.0, 1),
-            },
+            "probs": _round_probs_100(_probs_from_residuals(live_raw, errs_ex22, band=0.125, sigma=0.25)),
+            "probs_source": "curve_residuals",
             "dir3_19_26_%": m19["dir3"],
+            "dir3_ex22_19_26_%": m19["dir3_ex22"],
             "dir3_24_26_%": m24["dir3"],
             "move_sign_19_26_%": m19["move_sign"],
             "move_sign_24_26_%": m24["move_sign"],
@@ -1982,6 +2192,10 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
         "data_as_of": live_date,
         "current_kr": round(live_feat["kr"], 2),
         "next_meeting": next_meeting,
+        "days_to_meeting": days_to_meeting,
+        "active_m1_code": active_m1_code,
+        "m1_out_of_domain": m1_out_of_domain,
+        "coverage_method": "loo_ex22_causal_24_26",
         "mode": mode,
         "sample_coverage": {
             "model1": f"{completed_meetings[0]}..{completed_meetings[-1]} ({len(completed_meetings)} заседаний)",
@@ -1989,7 +2203,7 @@ def compute_report(daily, wrows, mb_yoy, all_meetings, live_date, mode, sources,
             "model3": f"{mfeats[0]['ym']}..{mfeats[-1]['ym']} ({len(mfeats)} мес.)",
         },
         "routing": {
-            "M1": "<= 1 мес. до заседания (3d, 7d, 14d, 21d, 30d)",
+            "M1": "Модели 3d/7d/14d/21d/30d до заседания (автовыбор ближайшей)",
             "M2": "1–6 мес. (плавная стыковка с M3 на 4–9 мес.)",
             "M3": "9 и 12 мес. (+ сглаживание траектории v3)",
         },

@@ -8,6 +8,8 @@
     view: "overview",
     bands: { narrow: true, main: true, wide: true },
   };
+  let chartTooltipCleanup = null;
+  let loadSeq = 0;
 
   const esc = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => ({
@@ -138,37 +140,87 @@
     return `${opts[0].label}: <strong>${Math.round(opts[0].val)}%</strong>`;
   }
 
-  function formatHorizonLabel(e) {
+  function getActiveM1Code(r) {
+    const rep = r || state.report;
+    const entries = rep?.entries || [];
+    if (rep?.active_m1_code && entries.some((e) => e.horizon_code === rep.active_m1_code)) {
+      return rep.active_m1_code;
+    }
+    const fallback = entries.find((e) => e.horizon_code === "M1_30d")
+      || entries.find((e) => e.horizon_code === "M1_3d")
+      || entries.find((e) => e.horizon_code === "M1_7d");
+    return fallback ? fallback.horizon_code : null;
+  }
+
+  function getActiveM1(r) {
+    const code = getActiveM1Code(r);
+    return code ? findEntry(code) : null;
+  }
+
+  function isAiStale(ai, r) {
+    if (!ai || ai.status !== "ok" || !r) return null;
+    if (ai.data_as_of && r.data_as_of && ai.data_as_of < r.data_as_of) {
+      return `Комментарий по срезу от ${fmtRuDate(ai.data_as_of)} — обновится при следующем запуске ИИ.`;
+    }
+    const snap = ai.model_snapshot;
+    if (snap) {
+      const m1 = getActiveM1(r);
+      const m2_6 = findEntry("M2_6m");
+      const m3_12 = findEntry("M3_12m");
+      const diffCode = snap.active_m1_code && m1 && snap.active_m1_code !== m1.horizon_code;
+      const diffM1 = m1 && snap.m1_pred_kr != null && Math.abs(Number(snap.m1_pred_kr) - Number(m1.pred_kr)) > 1e-6;
+      const diffM2 = m2_6 && snap.m2_6m_pred_kr != null && Math.abs(Number(snap.m2_6m_pred_kr) - Number(m2_6.pred_kr)) > 1e-6;
+      const diffM3 = m3_12 && snap.m3_12m_pred_kr != null && Math.abs(Number(snap.m3_12m_pred_kr) - Number(m3_12.pred_kr)) > 1e-6;
+      if (diffCode || diffM1 || diffM2 || diffM3) {
+        return `Комментарий по предыдущему расчёту (${fmtRuDate(ai.data_as_of)}) — обновится при следующем запуске ИИ.`;
+      }
+    }
+    return null;
+  }
+
+  function formatHorizonLabel(e, activeCode) {
     const code = e.horizon_code || "";
-    const leadMap = {
-      M1_3d: `<strong>Ближ. заседание</strong> · ${esc(fmtRuDate(e.target))}`,
-      M1_7d: `За 7 дн. до заседания → ${esc(fmtRuDate(e.target))}`,
-      M1_14d: `За 14 дн. до заседания → ${esc(fmtRuDate(e.target))}`,
-      M1_21d: `За 21 день до заседания → ${esc(fmtRuDate(e.target))}`,
-      M1_30d: `За 30 дн. до заседания → ${esc(fmtRuDate(e.target))}`,
-    };
-    if (leadMap[code]) return leadMap[code];
+    const curActive = activeCode || getActiveM1Code(state.report);
+    if (e.model === "M1") {
+      if (code === curActive) {
+        return `<strong>Ближ. заседание</strong> · ${esc(fmtRuDate(e.target))}`;
+      }
+      const varMap = {
+        M1_3d: "Вариант «3 дн.»",
+        M1_7d: "Вариант «7 дн.»",
+        M1_14d: "Вариант «14 дн.»",
+        M1_21d: "Вариант «21 дн.»",
+        M1_30d: "Вариант «30 дн.»",
+      };
+      return `${esc(varMap[code] || e.period)} → ${esc(fmtRuDate(e.target))}`;
+    }
     const m = code.match(/^M[23]_(\d+)m$/);
     const monthsTxt = m ? `+${m[1]} мес.` : (e.period || "").replace(/\s*\(.*$/, "");
-    const noMeet = e.calendar_no_meeting || String(e.period || "").includes("нет заседания");
-    const tag = noMeet ? `<span class="muted-tag">нет заседания</span>` : "";
+    let tag = "";
+    if (e.calendar_carry_forward) {
+      tag = `<span class="muted-tag" title="Базовый уровень перенесён с предыдущего месяца, т.к. планового заседания нет">нет заседания · перенос</span>`;
+    } else if (e.calendar_no_meeting || e.has_meeting === false) {
+      tag = `<span class="muted-tag">нет заседания</span>`;
+    } else if (e.anchored_to_m1) {
+      tag = `<span class="muted-tag" title="Согласовано с активным прогнозом на ближайшее заседание">= ближ. засед.</span>`;
+    }
     return `<strong>${esc(monthsTxt)}</strong> · ${esc(fmtYmRu(e.target))}${tag}`;
   }
 
   function splitEntries(entries) {
     const list = entries || [];
-    const primaryM1 = list.find((e) => e.horizon_code === "M1_3d") || list.find((e) => e.horizon_code === "M1_7d") || null;
+    const activeCode = getActiveM1Code(state.report);
     const primary = [];
     const extraLeads = [];
     list.forEach((e) => {
       if (e.model === "M1") {
-        if (primaryM1 && e.horizon_code === primaryM1.horizon_code) primary.push(e);
+        if (activeCode && e.horizon_code === activeCode) primary.push(e);
         else extraLeads.push(e);
       } else {
         primary.push(e);
       }
     });
-    return { primary, extraLeads };
+    return { primary, extraLeads, activeCode };
   }
 
   function renderSidebarMeta() {
@@ -208,6 +260,7 @@
       const a = ai.analysis;
       const rh = a.rhetoric || {};
       const accentCls = rh.stance === "hawkish" ? "ai-hawkish" : (rh.stance === "dovish" ? "ai-dovish" : "ai-neutral");
+      const staleMsg = isAiStale(ai, state.report);
       return `
         <section class="card ai-card ${accentCls}">
           <div class="card-head ai-card-head">
@@ -217,6 +270,7 @@
               <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Подробнее →</button>
             </div>
           </div>
+          ${staleMsg ? `<div class="stale-notice">${esc(staleMsg)}</div>` : ""}
           <p class="ai-headline">${esc(a.headline)}</p>
           <p class="ai-summary">${esc(a.executive_summary)}</p>
           <div class="ai-meta-bar">
@@ -278,6 +332,7 @@
     const a = ai.analysis;
     const rh = a.rhetoric || {};
     const pct = stanceGaugePct(rh.score);
+    const staleMsg = isAiStale(ai, state.report);
     const hasDeltas = Array.isArray(ai.deltas) && ai.deltas.length > 0;
     const whatsChangedText = String(a.whats_changed || "").trim();
     const showChangedBox = hasDeltas || (whatsChangedText && !whatsChangedText.includes("Нет предыдущего снимка"));
@@ -312,6 +367,7 @@
           </div>
           <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
         </div>
+        ${staleMsg ? `<div class="stale-notice">${esc(staleMsg)}</div>` : ""}
         <p class="ai-headline ai-headline-lg">${esc(a.headline)}</p>
         <p class="ai-summary">${esc(a.executive_summary)}</p>
         <div class="note-grid" style="margin-top:14px">
@@ -388,17 +444,24 @@
 
   function renderOverview() {
     const r = state.report;
-    const m1 = findEntry("M1_3d") || findEntry("M1_7d");
+    const m1 = getActiveM1(r);
     const m2 = findEntry("M2_6m");
     const m3 = findEntry("M3_12m");
     const cards = [
-      { title: `Ближ. заседание · ${fmtRuDate(r.next_meeting)}`, e: m1 },
-      { title: `Через 6 мес. · ${m2 ? fmtYmRu(m2.target) : ""}`, e: m2 },
-      { title: `Через 12 мес. · ${m3 ? fmtYmRu(m3.target) : ""}`, e: m3 },
-    ].map(({ title, e }) => {
+      { title: `Ближ. заседание · ${fmtRuDate(r.next_meeting)}`, e: m1, isNextMeeting: true },
+      { title: `Через 6 мес. · ${m2 ? fmtYmRu(m2.target) : ""}`, e: m2, isNextMeeting: false },
+      { title: `Через 12 мес. · ${m3 ? fmtYmRu(m3.target) : ""}`, e: m3, isNextMeeting: false },
+    ].map(({ title, e, isNextMeeting }) => {
       if (!e) return "";
       const mainRg = e.ranges[1];
       const p = e.probs || {};
+      const dirEx = e["dir3_ex22_19_26_%"] ?? e["dir3_19_26_%"];
+      const oodNote = isNextMeeting && r.m1_out_of_domain && r.days_to_meeting != null
+        ? `<span style="font-size:11.5px;color:var(--warn)">До заседания ${r.days_to_meeting} дн. · применён 30-дн. вариант модели</span>`
+        : "";
+      const probTitle = isNextMeeting
+        ? `Решение ЦБ: ↓${Number(p.cut || 0).toFixed(1)}% · =${Number(p.hold || 0).toFixed(1)}% · ↑${Number(p.hike || 0).toFixed(1)}% · точность направления (без 2022): ${dirEx.toFixed(1)}%`
+        : `К текущим ${fmtPct(r.current_kr)}: ↓${Number(p.cut || 0).toFixed(1)}% · =${Number(p.hold || 0).toFixed(1)}% · ↑${Number(p.hike || 0).toFixed(1)}% · точность направления (без 2022): ${dirEx.toFixed(1)}%`;
       return `
         <article class="kpi-card">
           <div class="kpi-top">
@@ -409,8 +472,9 @@
             <span class="badge ${shiftBadgeClass(e.shift_pp)}">${shiftLabel(e.shift_pp)}</span>
           </div>
           <div class="kpi-foot">
-            <span title="Историческое попадание: ${mainRg["accuracy_ex22_%"].toFixed(1)}% (2024–2026: ${mainRg["accuracy_24_26_%"].toFixed(1)}%)">Рабочий коридор: <strong>${fmtPct(mainRg.low_kr)}–${fmtPct(mainRg.high_kr)}</strong></span>
-            <span title="Вероятности ↓${Number(p.cut || 0).toFixed(1)}% / =${Number(p.hold || 0).toFixed(1)}% / ↑${Number(p.hike || 0).toFixed(1)}% · точность направления: ${e["dir3_19_26_%"].toFixed(1)}%">${dominantProbLabel(p)}</span>
+            <span title="Вне выборки без весны 2022 (LOO): ${mainRg["accuracy_ex22_%"].toFixed(1)}% · 2024–2026 (каузально): ${mainRg["accuracy_24_26_%"].toFixed(1)}%">Рабочий коридор: <strong>${fmtPct(mainRg.low_kr)}–${fmtPct(mainRg.high_kr)}</strong></span>
+            <span title="${esc(probTitle)}">${dominantProbLabel(p)}</span>
+            ${oodNote}
           </div>
         </article>`;
     }).join("");
@@ -442,7 +506,7 @@
         <div class="card-head">
           <div>
             <h2>Траектория ключевой ставки</h2>
-            <p class="card-sub">Факт за 18 мес. (сплошная) и прогноз модели v3 на 12 мес. (пунктир). Наведите курсор на точку для подробностей.</p>
+            <p class="card-sub">Факт за 18 мес. (сплошная) и прогноз модели v3 на 12 мес. (пунктир). Наведите или нажмите на точку для подробностей.</p>
           </div>
           <div class="chart-controls">
             <label class="toggle"><input type="checkbox" data-band="wide" ${state.bands.wide ? "checked" : ""}><span class="swatch" style="background:rgba(30,77,64,0.14);border:1px solid #9ab5a8"></span>Широкий (~90%)</label>
@@ -544,13 +608,15 @@
     const histDots = hist.map((p) => {
       const cx = xOf(ymToIndex(p.ym, baseYm)).toFixed(1);
       const cy = yOf(p.kr).toFixed(1);
-      return `<circle class="pt" cx="${cx}" cy="${cy}" r="3.2" fill="#1e4d40" data-tip-kind="hist" data-ym="${esc(p.ym)}" data-val="${p.kr.toFixed(2)}"/>`;
+      const aLabel = `Факт ${fmtYmRu(p.ym)}: ${p.kr.toFixed(2)}%`;
+      return `<circle class="pt" tabindex="0" role="button" aria-label="${esc(aLabel)}" cx="${cx}" cy="${cy}" r="3.2" fill="#1e4d40" data-tip-kind="hist" data-ym="${esc(p.ym)}" data-val="${p.kr.toFixed(2)}"/>`;
     }).join("");
 
     const fcDots = fcPts.map((p) => {
       const cx = xOf(p.xIdx).toFixed(1);
       const cy = yOf(p.val).toFixed(1);
-      return `<circle class="pt" cx="${cx}" cy="${cy}" r="4.6" fill="#fff" stroke="#b85d3b" stroke-width="2.2" data-tip-kind="fc" data-code="${esc(p.entry.horizon_code)}" style="cursor:pointer"/>`;
+      const aLabel = `Прогноз ${fmtYmRu(p.label)}: ${p.val.toFixed(2)}%`;
+      return `<circle class="pt" tabindex="0" role="button" aria-label="${esc(aLabel)}" cx="${cx}" cy="${cy}" r="4.6" fill="#fff" stroke="#b85d3b" stroke-width="2.2" data-tip-kind="fc" data-code="${esc(p.entry.horizon_code)}"/>`;
     }).join("");
 
     return `
@@ -569,29 +635,45 @@
       </svg>`;
   }
 
-  function buildForecastRow(e, sepClass) {
+  function buildForecastRow(e, sepClass, activeCode) {
     const p = e.probs;
+    const curKrTxt = fmtPct(state.report.current_kr);
     const sep = sepClass ? ` class="${sepClass}"` : "";
-    const dirText = e.calendar_no_meeting ? "план. пауза" : `${e["dir3_19_26_%"].toFixed(1)}%`;
-    const dirTitle = e.calendar_no_meeting
-      ? "В этом месяце нет планового заседания ЦБ"
-      : `2019–2026: ${e["dir3_19_26_%"].toFixed(1)}% · 2024–2026: ${e["dir3_24_26_%"].toFixed(1)}%`;
-    const maeText = e.calendar_no_meeting ? "—" : `${e.mae_ex22_pp.toFixed(2)} п.п.`;
-    const maeTitle = e.calendar_no_meeting
-      ? "Риск изменения ставки в этом месяце только внеплановый"
-      : `Средняя ошибка (MAE): 2019–2026 без весны 2022 — ${e.mae_ex22_pp.toFixed(2)} п.п. · 2024–2026 — ${e.mae_24_26_pp.toFixed(2)} п.п.`;
+    const dirEx = e["dir3_ex22_19_26_%"] ?? e["dir3_19_26_%"];
+    let dirText, dirTitle, maeText, maeTitle;
+    if (e.is_calendar_assumption) {
+      dirText = "мес. без засед.";
+      dirTitle = `Календарное допущение: оценка по ${e.no_meeting_sample_n || "?"} историческим месяцам без заседания`;
+      maeText = "—";
+      maeTitle = "В этом месяце нет планового заседания ЦБ";
+    } else if (e.calendar_carry_forward || e.calendar_no_meeting) {
+      dirText = "нет засед.";
+      dirTitle = e.calendar_carry_forward
+        ? "Уровень перенесён с предыдущего месяца, т.к. планового заседания нет"
+        : "В этом месяце нет планового заседания ЦБ";
+      maeText = "—";
+      maeTitle = "Риск изменения ставки в этом месяце только внеплановый";
+    } else {
+      dirText = `${dirEx.toFixed(1)}%`;
+      dirTitle = `2019–2026 без весны 2022: ${dirEx.toFixed(1)}% · с учётом 2022: ${e["dir3_19_26_%"].toFixed(1)}% · 2024–2026: ${e["dir3_24_26_%"].toFixed(1)}%`;
+      maeText = `${e.mae_ex22_pp.toFixed(2)} п.п.`;
+      maeTitle = `Средняя ошибка (MAE): 2019–2026 без весны 2022 — ${e.mae_ex22_pp.toFixed(2)} п.п. · 2024–2026 — ${e.mae_24_26_pp.toFixed(2)} п.п.`;
+    }
+    const barTitle = e.model === "M1"
+      ? "Вероятность решения ЦБ: снижение / пауза / повышение"
+      : `Вероятность ставки ниже / равной / выше текущих ${curKrTxt}`;
     return `
       <tr${sep}>
-        <td>${formatHorizonLabel(e)}</td>
+        <td>${formatHorizonLabel(e, activeCode)}</td>
         <td class="num"><strong>${fmtPct(e.pred_kr)}</strong></td>
         <td class="num"><span class="badge ${shiftBadgeClass(e.shift_pp)}">${fmtSigned(e.shift_pp)}</span></td>
         <td>
-          <div class="prob-bar" title="Снижение / Пауза / Повышение">
+          <div class="prob-bar" title="${esc(barTitle)}">
             <span class="prob-cut" style="width:${p.cut}%"></span>
             <span class="prob-hold" style="width:${p.hold}%"></span>
             <span class="prob-hike" style="width:${p.hike}%"></span>
           </div>
-          <div class="prob-text">↓${p.cut.toFixed(1)} / =${p.hold.toFixed(1)} / ↑${p.hike.toFixed(1)}%</div>
+          <div class="prob-text">↓${p.cut.toFixed(1)}% · =${p.hold.toFixed(1)}% · ↑${p.hike.toFixed(1)}%</div>
         </td>
         <td class="num" title="${esc(dirTitle)}">${esc(dirText)}</td>
         <td class="num" title="${esc(maeTitle)}">${esc(maeText)}</td>
@@ -599,14 +681,16 @@
   }
 
   function renderTable() {
-    const { primary, extraLeads } = splitEntries(state.report.entries);
+    const r = state.report;
+    const curKrTxt = fmtPct(r.current_kr);
+    const { primary, extraLeads, activeCode } = splitEntries(r.entries);
     const theadHtml = `
       <thead>
         <tr>
           <th>Горизонт</th>
           <th class="num">Прогноз</th>
           <th class="num">Сдвиг</th>
-          <th>Вероятности (↓ / = / ↑)</th>
+          <th>Вероятность к ${esc(curKrTxt)} (↓ / = / ↑)</th>
           <th class="num">Точность напр.</th>
           <th class="num">Ср. ошибка</th>
         </tr>
@@ -614,25 +698,28 @@
     const rows = primary.map((e, idx) => {
       const prev = idx > 0 ? primary[idx - 1] : null;
       const sep = prev && prev.model === "M1" && e.model !== "M1" ? "group-sep" : "";
-      return buildForecastRow(e, sep);
+      return buildForecastRow(e, sep, activeCode);
     }).join("");
     const extraHtml = extraLeads.length ? `
       <details class="extra-leads">
-        <summary>Показать детализацию срезов до заседания (7–30 дн.)</summary>
+        <summary>Показать альтернативные варианты краткосрочной модели (3–30 дн.)</summary>
         <div class="table-wrap">
           <table>
             ${theadHtml}
-            <tbody>${extraLeads.map((e) => buildForecastRow(e, "")).join("")}</tbody>
+            <tbody>${extraLeads.map((e) => buildForecastRow(e, "", activeCode)).join("")}</tbody>
           </table>
         </div>
       </details>` : "";
+    const oodLine = r.m1_out_of_domain && r.days_to_meeting != null
+      ? ` До ближайшего заседания ${r.days_to_meeting} дн. — применён 30-дн. вариант модели.`
+      : "";
 
     return `
       <section class="card">
         <div class="card-head">
           <div>
             <h2>Таблица прогнозов</h2>
-            <p class="card-sub">Точечный прогноз с шагом ЦБ 0.25 п.п., вероятности решения и историческая точность.</p>
+            <p class="card-sub">Точечный прогноз — сглаженная эконометрическая оценка с шагом 0.25 п.п. Для ближайшего заседания показаны вероятности решения ЦБ, для горизонтов 1–12 мес. — вероятность уровня ниже / равного / выше текущих ${esc(curKrTxt)}.</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -642,26 +729,35 @@
           </table>
         </div>
         ${extraHtml}
-        <p class="card-sub" style="margin-top:10px">Точность проверена на периоде 2019–2026 без шока весны 2022 г.; наведите на число, чтобы увидеть срез за 2024–2026 гг. В месяцах без планового заседания базовый прогноз — пауза.</p>
+        <p class="card-sub" style="margin-top:10px">Точность направления и средняя ошибка рассчитаны на единой выборке 2019–2026 без шока весны 2022 г.; наведите на число для среза за 2024–2026 гг. В месяцах без планового заседания ставка переносится без изменения.${esc(oodLine)}</p>
       </section>`;
   }
 
-  function buildRangeRow(e, sepClass) {
+  function buildRangeRow(e, sepClass, activeCode) {
     const sep = sepClass ? ` class="${sepClass}"` : "";
-    const cells = e.ranges.map((rg) => `
-      <td class="range-cell">
-        <strong>${fmtPct(rg.low_kr)}–${fmtPct(rg.high_kr)} <span class="range-rad">±${rg.radius_pp.toFixed(2)}</span></strong>
-        <small title="Без весны 2022: ${rg["accuracy_ex22_%"].toFixed(1)}% · 2024–2026: ${rg["accuracy_24_26_%"].toFixed(1)}% · С учётом 2022: ${rg["accuracy_all_%"].toFixed(1)}%">Попадание: <b>${rg["accuracy_ex22_%"].toFixed(1)}%</b></small>
-      </td>`).join("");
+    const cells = e.ranges.map((rg) => {
+      if (e.is_calendar_assumption) {
+        return `
+          <td class="range-cell">
+            <strong>${fmtPct(rg.low_kr)}–${fmtPct(rg.high_kr)} <span class="range-rad">±${rg.radius_pp.toFixed(2)}</span></strong>
+            <small title="Эмпирическое попадание на n=${e.no_meeting_sample_n || "?"} месяцах без заседания (без весны 2022: ${rg["accuracy_ex22_%"].toFixed(1)}% · 2024–2026: ${rg["accuracy_24_26_%"].toFixed(1)}%)">Попадание (мес. без засед.): <b>${rg["accuracy_ex22_%"].toFixed(1)}%</b></small>
+          </td>`;
+      }
+      return `
+        <td class="range-cell">
+          <strong>${fmtPct(rg.low_kr)}–${fmtPct(rg.high_kr)} <span class="range-rad">±${rg.radius_pp.toFixed(2)}</span></strong>
+          <small title="Вне выборки без весны 2022 (LOO): ${rg["accuracy_ex22_%"].toFixed(1)}% · 2024–2026 (каузально): ${rg["accuracy_24_26_%"].toFixed(1)}% · С учётом 2022: ${rg["accuracy_all_%"].toFixed(1)}%">Попадание: <b>${rg["accuracy_ex22_%"].toFixed(1)}%</b></small>
+        </td>`;
+    }).join("");
     return `
       <tr${sep}>
-        <td>${formatHorizonLabel(e)}<br><small style="color:var(--muted)">Точка: ${fmtPct(e.pred_kr)}</small></td>
+        <td>${formatHorizonLabel(e, activeCode)}<br><small style="color:var(--muted)">Точка: ${fmtPct(e.pred_kr)}</small></td>
         ${cells}
       </tr>`;
   }
 
   function renderRanges() {
-    const { primary, extraLeads } = splitEntries(state.report.entries);
+    const { primary, extraLeads, activeCode } = splitEntries(state.report.entries);
     const theadHtml = `
       <thead>
         <tr>
@@ -674,15 +770,15 @@
     const rows = primary.map((e, idx) => {
       const prev = idx > 0 ? primary[idx - 1] : null;
       const sep = prev && prev.model === "M1" && e.model !== "M1" ? "group-sep" : "";
-      return buildRangeRow(e, sep);
+      return buildRangeRow(e, sep, activeCode);
     }).join("");
     const extraHtml = extraLeads.length ? `
       <details class="extra-leads">
-        <summary>Показать детализацию срезов до заседания (7–30 дн.)</summary>
+        <summary>Показать альтернативные варианты краткосрочной модели (3–30 дн.)</summary>
         <div class="table-wrap">
           <table>
             ${theadHtml}
-            <tbody>${extraLeads.map((e) => buildRangeRow(e, "")).join("")}</tbody>
+            <tbody>${extraLeads.map((e) => buildRangeRow(e, "", activeCode)).join("")}</tbody>
           </table>
         </div>
       </details>` : "";
@@ -692,7 +788,7 @@
         <div class="card-head">
           <div>
             <h2>Диапазоны точности</h2>
-            <p class="card-sub">Три вложенных коридора вокруг прогноза, откалиброванные по историческим ошибкам 2019–2026 без шока весны 2022 г. Наведите на процент, чтобы увидеть срез за 2024–2026 гг.</p>
+            <p class="card-sub">Три вложенных коридора вокруг прогноза. Попадание оценено вне выборки (leave-one-out) по 2019–2026 без шока весны 2022 г.; наведите на процент для каузального среза за 2024–2026 гг.</p>
           </div>
         </div>
         <div class="table-wrap">
@@ -750,7 +846,7 @@
           <div class="note-box">
             <h3>Как работает модель v3</h3>
             <ul>
-              <li><strong>Ближайшее заседание (до 1 мес.):</strong> оценивает решение по рыночной кривой ОФЗ, ставкам денежного рынка и индексу гособлигаций (${esc(r.sample_coverage.model1)}).</li>
+              <li><strong>Ближайшее заседание (модели на 3–30 дн. до решения):</strong> оценивает решение по рыночной кривой ОФЗ, ставкам денежного рынка и индексу гособлигаций (${esc(r.sample_coverage.model1)}).</li>
               <li><strong>Среднесрочный горизонт (1–6 мес.):</strong> сочетает правило денежно-кредитной политики с макроиндикаторами и плавно стыкуется с долгосрочным прогнозом (${esc(r.sample_coverage.model2)}).</li>
               <li><strong>Долгосрочный горизонт (9–12 мес.):</strong> опирается на долгосрочное равновесие ставки и макрофакторы со сглаживанием всей кривой, чтобы убрать искусственные скачки между сроками.</li>
             </ul>
@@ -760,7 +856,7 @@
             <ul>
               <li><strong>Числовой прогноз без ИИ:</strong> все цифры и коридоры точности рассчитываются детерминированной эконометрикой и не меняются языковой моделью.</li>
               <li><strong>Анализ риторики ЦБ:</strong> ИИ работает отдельным слоем поверх готового расчёта — читает пресс-релизы и резюме ЦБ, выделяет тональность и сценарии.</li>
-              <li><strong>Ограничения:</strong> внеплановые экстренные решения невозможно предсказать заранее, а официальная макростатистика (инфляция, кредиты, денежная масса) публикуется с лагом 10–20 дней.</li>
+              <li><strong>Ограничения:</strong> модель не оценивает надёжно риск внеплановых экстренных решений, а официальная макростатистика (инфляция, кредиты, денежная масса) публикуется с лагом 10–20 дней.</li>
             </ul>
           </div>
         </div>
@@ -768,46 +864,94 @@
   }
 
   function bindChartTooltip() {
+    if (chartTooltipCleanup) {
+      chartTooltipCleanup();
+      chartTooltipCleanup = null;
+    }
     const tip = document.getElementById("chart-tooltip");
     const wrap = document.getElementById("chart-wrap");
     if (!tip || !wrap) return;
-    wrap.querySelectorAll(".pt").forEach((el) => {
-      el.addEventListener("mouseenter", (ev) => {
-        const kind = el.getAttribute("data-tip-kind");
-        if (kind === "hist") {
-          tip.innerHTML = `<strong>Факт ${esc(el.getAttribute("data-ym"))}</strong><br>Ключевая ставка: <b>${esc(el.getAttribute("data-val"))}%</b>`;
-        } else {
-          const e = findEntry(el.getAttribute("data-code"));
-          if (!e) return;
-          const p = e.probs;
-          tip.innerHTML = `
-            <strong>Прогноз · ${esc(fmtYmRu(e.target))}</strong><br>
-            Ставка: <b>${fmtPct(e.pred_kr)}</b> (${fmtSigned(e.shift_pp)} п.п.)<br>
-            ↓${p.cut.toFixed(1)}% / =${p.hold.toFixed(1)}% / ↑${p.hike.toFixed(1)}%<br>
-            Узкий: ${fmtPct(e.ranges[0].low_kr)}–${fmtPct(e.ranges[0].high_kr)}<br>
-            Основной: ${fmtPct(e.ranges[1].low_kr)}–${fmtPct(e.ranges[1].high_kr)}<br>
-            Широкий: ${fmtPct(e.ranges[2].low_kr)}–${fmtPct(e.ranges[2].high_kr)}`;
-        }
-        tip.hidden = false;
-        moveTip(ev);
-      });
-      el.addEventListener("mousemove", moveTip);
-      el.addEventListener("mouseleave", () => { tip.hidden = true; });
-    });
+    let pinnedEl = null;
 
-    function moveTip(ev) {
+    function buildTipHtml(el) {
+      const kind = el.getAttribute("data-tip-kind");
+      if (kind === "hist") {
+        return `<strong>Факт ${esc(el.getAttribute("data-ym"))}</strong><br>Ключевая ставка: <b>${esc(el.getAttribute("data-val"))}%</b>`;
+      }
+      const e = findEntry(el.getAttribute("data-code"));
+      if (!e) return "";
+      const p = e.probs;
+      return `
+        <strong>Прогноз · ${esc(fmtYmRu(e.target))}</strong><br>
+        Ставка: <b>${fmtPct(e.pred_kr)}</b> (${fmtSigned(e.shift_pp)} п.п.)<br>
+        ↓${p.cut.toFixed(1)}% · =${p.hold.toFixed(1)}% · ↑${p.hike.toFixed(1)}%<br>
+        Узкий: ${fmtPct(e.ranges[0].low_kr)}–${fmtPct(e.ranges[0].high_kr)}<br>
+        Основной: ${fmtPct(e.ranges[1].low_kr)}–${fmtPct(e.ranges[1].high_kr)}<br>
+        Широкий: ${fmtPct(e.ranges[2].low_kr)}–${fmtPct(e.ranges[2].high_kr)}`;
+    }
+
+    function placeTip(x, y) {
       const pad = 14;
-      let left = ev.clientX + pad;
-      let top = ev.clientY + pad;
-      if (left + 260 > window.innerWidth) left = ev.clientX - 270;
-      if (top + 150 > window.innerHeight) top = ev.clientY - 140;
+      let left = x + pad;
+      let top = y + pad;
+      if (left + 260 > window.innerWidth) left = Math.max(8, x - 270);
+      if (top + 150 > window.innerHeight) top = Math.max(8, y - 140);
       tip.style.left = left + "px";
       tip.style.top = top + "px";
     }
+
+    function showForEl(el, ev) {
+      const html = buildTipHtml(el);
+      if (!html) return;
+      tip.innerHTML = html;
+      tip.hidden = false;
+      if (ev && typeof ev.clientX === "number" && (ev.clientX !== 0 || ev.clientY !== 0)) {
+        placeTip(ev.clientX, ev.clientY);
+      } else {
+        const rect = el.getBoundingClientRect();
+        placeTip(rect.left + rect.width / 2, rect.top);
+      }
+    }
+
+    function hideTip() {
+      tip.hidden = true;
+      pinnedEl = null;
+    }
+
+    wrap.querySelectorAll(".pt").forEach((el) => {
+      el.addEventListener("mouseenter", (ev) => showForEl(el, ev));
+      el.addEventListener("mousemove", (ev) => placeTip(ev.clientX, ev.clientY));
+      el.addEventListener("mouseleave", () => { if (pinnedEl !== el) hideTip(); });
+      el.addEventListener("focus", () => showForEl(el, null));
+      el.addEventListener("blur", () => { if (pinnedEl !== el) hideTip(); });
+      el.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (pinnedEl === el && !tip.hidden) {
+          hideTip();
+        } else {
+          pinnedEl = el;
+          showForEl(el, ev);
+        }
+      });
+    });
+
+    const onKey = (ev) => { if (ev.key === "Escape") hideTip(); };
+    const onDocClick = (ev) => { if (!wrap.contains(ev.target)) hideTip(); };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("click", onDocClick);
+    chartTooltipCleanup = () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("click", onDocClick);
+      tip.hidden = true;
+    };
   }
 
   function render() {
     if (!state.report) return;
+    if (chartTooltipCleanup) {
+      chartTooltipCleanup();
+      chartTooltipCleanup = null;
+    }
     renderSidebarMeta();
     const content = document.getElementById("content");
     if (state.view === "overview") content.innerHTML = renderOverview();
@@ -834,29 +978,32 @@
     }
   }
 
+  async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
+    const hasAbort = typeof AbortController !== "undefined";
+    const ctrl = hasAbort ? new AbortController() : null;
+    const timer = hasAbort ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const resp = await fetch(url, { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return await resp.json();
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
   async function loadReport(isManual) {
+    const seq = ++loadSeq;
     const btn = document.getElementById("btn-refresh");
     if (btn) btn.disabled = true;
+    const ts = Date.now();
+    const aiPromise = fetchJsonWithTimeout(`./data/ai_commentary.json?t=${ts}`, 15000)
+      .then((data) => ({ ok: true, data }))
+      .catch(() => ({ ok: false, data: null }));
+
     try {
-      const ts = Date.now();
-      const [repRes, aiRes] = await Promise.allSettled([
-        fetch(`./data/forecast_report.json?t=${ts}`, { cache: "no-store" }),
-        fetch(`./data/ai_commentary.json?t=${ts}`, { cache: "no-store" }),
-      ]);
-      if (repRes.status !== "fulfilled" || !repRes.value.ok) {
-        const status = repRes.status === "fulfilled" ? `HTTP ${repRes.value.status}` : repRes.reason?.message;
-        throw new Error(status || "network error");
-      }
-      state.report = await repRes.value.json();
-      if (aiRes.status === "fulfilled" && aiRes.value.ok) {
-        try {
-          state.ai = await aiRes.value.json();
-        } catch (_) {
-          state.ai = null;
-        }
-      } else {
-        state.ai = null;
-      }
+      const repData = await fetchJsonWithTimeout(`./data/forecast_report.json?t=${ts}`, 15000);
+      if (seq !== loadSeq) return;
+      state.report = repData;
       render();
       if (isManual) {
         showBanner(`Данные перечитаны с сервера: актуальность ${fmtRuDate(state.report.data_as_of)}, расчёт ${fmtUtcToMsk(state.report.generated_at_utc)}.`, "ok");
@@ -865,15 +1012,29 @@
       } else {
         showBanner("", "");
       }
+
+      const aiOutcome = await aiPromise;
+      if (seq !== loadSeq) return;
+      if (aiOutcome.ok) {
+        state.ai = aiOutcome.data;
+        render();
+      } else if (!state.ai) {
+        state.ai = null;
+      }
     } catch (err) {
-      const content = document.getElementById("content");
-      const fileHint = window.location.protocol === "file:"
-        ? "Вы открыли файл напрямую через file:// — браузер блокирует fetch(). Опубликуйте папку на GitHub Pages или запустите локально: <code>python -m http.server 8080</code>."
-        : `Не удалось загрузить <code>data/forecast_report.json</code> (${esc(err.message)}).`;
-      content.innerHTML = `<div class="card empty-state">${fileHint}</div>`;
-      showBanner("Ошибка загрузки отчёта.", "warn");
+      if (seq !== loadSeq) return;
+      if (state.report) {
+        showBanner(`Не удалось обновить данные (${err.name === "AbortError" ? "таймаут" : err.message}) — показан предыдущий успешно загруженный отчёт.`, "warn");
+      } else {
+        const content = document.getElementById("content");
+        const fileHint = window.location.protocol === "file:"
+          ? "Вы открыли файл напрямую через file:// — браузер блокирует fetch(). Опубликуйте папку на GitHub Pages или запустите локально: <code>python -m http.server 8080</code>."
+          : `Не удалось загрузить отчёт (${esc(err.name === "AbortError" ? "таймаут" : err.message)}).`;
+        content.innerHTML = `<div class="card empty-state">${fileHint}</div>`;
+        showBanner("Ошибка загрузки отчёта.", "warn");
+      }
     } finally {
-      if (btn) btn.disabled = false;
+      if (seq === loadSeq && btn) btn.disabled = false;
     }
   }
 
