@@ -1,6 +1,6 @@
 {
   "version": "hist-v1",
-  "updated_at_utc": "2026-12-28T11:36:46Z",
+  "updated_at_utc": "2026-12-28T16:35:42Z",
   "resolved_as_of": "2026-12-25",
   "summary": {
     "snapshots_count": 1,
@@ -28,7 +28,7 @@
   "snapshots": [
     {
       "data_as_of": "2026-12-25",
-      "recorded_at_utc": "2026-12-28T11:36:46Z",
+      "recorded_at_utc": "2026-12-28T16:35:42Z",
       "version": "v4",
       "current_kr": 14.0,
       "next_meeting": "2027-02-12",
