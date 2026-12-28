@@ -1,6 +1,6 @@
 {
   "version": "v3",
-  "generated_at_utc": "2026-12-27T19:33:45Z",
+  "generated_at_utc": "2026-12-28T10:30:56Z",
   "data_as_of": "2026-12-25",
   "current_kr": 14.0,
   "next_meeting": "2027-02-12",
@@ -975,7 +975,7 @@
       "name": "Ключевая ставка ЦБ РФ",
       "provider": "cbr.ru",
       "status": "ok",
-      "last_date": "2026-12-25",
+      "last_date": "2026-12-28",
       "detail": "+39 дн."
     },
     {
@@ -984,7 +984,7 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-12-25",
-      "detail": "+39 дн."
+      "detail": "+38 дн."
     },
     {
       "id": "cbr_ruonia",
@@ -992,7 +992,7 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-12-24",
-      "detail": "+38 дн."
+      "detail": "+37 дн."
     },
     {
       "id": "cbr_depo",
@@ -1007,7 +1007,7 @@
       "name": "Ликвидность банковского сектора",
       "provider": "cbr.ru",
       "status": "ok",
-      "last_date": "2026-12-25",
+      "last_date": "2026-12-28",
       "detail": "+64 дн."
     },
     {
@@ -1040,7 +1040,7 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-11",
-      "detail": "6 мес."
+      "detail": "5 мес."
     },
     {
       "id": "cbr_mb_nd",
