@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """
-Автономный ИИ-слой (аналитик + индекс риторики ЦБ РФ) поверх эконометрической модели v3.
+Автономный ИИ-слой (аналитик + индекс риторики ЦБ РФ) поверх эконометрической модели v4.
 
 Принципы работы:
-- НЕ изменяет числовой прогноз v3 (data/forecast_report.json остаётся 100% детерминированным).
+- НЕ изменяет числовой прогноз v4 (data/forecast_report.json остаётся 100% детерминированным).
 - Загружает официальные пресс-релизы и резюме обсуждения ключевой ставки с cbr.ru.
 - Формирует структурированный разбор в data/ai_commentary.json через Google Gemini API
   (GEMINI_API_KEY, нативный generateContent с автоподбором актуальной Flash-модели) либо
@@ -51,7 +51,7 @@ MAX_PREV_PR_CHARS = 900
 MAX_SUMMARY_CHARS = 2500
 
 DEFAULT_DISCLAIMER = (
-    "Числовые прогнозы рассчитываются исключительно эконометрической моделью v3 "
+    "Числовые прогнозы рассчитываются исключительно эконометрической моделью v4 "
     "без участия ИИ и не изменяются этим модулем. ИИ-блок предназначен только для анализа "
     "риторики Банка России и интерпретации текущих рыночных и макроэкономических факторов."
 )
@@ -488,7 +488,7 @@ def _compact_entries_text(report):
 
 
 def build_prompts(report, rhetoric, curr_snap, deltas):
-    ver = report.get("version", "v3")
+    ver = report.get("version", "v4")
     system_prompt = (
         "Ты — объективный макроэкономический аналитик по денежно-кредитной политике Банка России.\n"
         "Твоя задача — подготовить сжатый, деловой и проверяемый аналитический комментарий ПОВЕРХ "
@@ -501,7 +501,7 @@ def build_prompts(report, rhetoric, curr_snap, deltas):
         "3. Если указано, что резюме обсуждения КС относится к ПРЕДЫДУЩЕМУ заседанию "
         "(for_current_pr=false), прямо учитывай это и не приписывай его к последнему заседанию.\n"
         "4. Пиши на грамотном русском языке, кратко и без воды.\n"
-        f"5. НЕ упоминай устаревшие версии модели (например v2) — называй модель «модель {ver}» или просто «модель».\n"
+        f"5. НЕ упоминай устаревшие версии модели (например v2, v3) — называй модель «модель {ver}» или просто «модель».\n"
         "6. Верни СТРОГО валидный JSON без пояснений вне JSON со следующей структурой:\n"
         "{\n"
         '  "headline": "короткий заголовок-вывод (до 12 слов)",\n'
@@ -930,7 +930,7 @@ def _select_provider():
             "models": models,
             "headers": {
                 "HTTP-Referer": "https://nikita634241.github.io/cbr-rate-forecast/",
-                "X-Title": "CBR Key Rate Forecast v3",
+                "X-Title": "CBR Key Rate Forecast v4",
             },
         }
     return None
@@ -1124,7 +1124,7 @@ def _skip_key(data_as_of, latest_pr_url, latest_sum_url, snap):
 
 def main(argv=None):
     configure_utf8_stdout()
-    parser = argparse.ArgumentParser(description="AI analyst & CBR rhetoric layer for v3 forecast.")
+    parser = argparse.ArgumentParser(description="AI analyst & CBR rhetoric layer for v4 forecast.")
     parser.add_argument("--force", action="store_true", help="Force LLM regeneration even if inputs unchanged.")
     parser.add_argument("--cbr-only", action="store_true", help="Only scrape CBR rhetoric and print diagnostics.")
     parser.add_argument("--seed-pending", action="store_true", help="Write pending_ai JSON with real CBR links.")

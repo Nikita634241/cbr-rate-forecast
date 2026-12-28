@@ -97,6 +97,9 @@ M2_CT_COLS = [
     "im_6m", "rr_exp", "ce_3m", "cc", "m2_r", "kr_1m",
 ]
 M2_CT_SIGNS = [+1, +1, +1, +1, +1, +1, -1, +1, +1, +1, +1]
+M2_CT_CLIP = [c if c != "kr_1m" else "kr_1m_clip" for c in M2_CT_COLS]
+M2_CT_LONG = [c for c in M2_CT_COLS if c != "kr_1m"]
+M2_CT_SIGNS_LONG = [s for c, s in zip(M2_CT_COLS, M2_CT_SIGNS) if c != "kr_1m"]
 M2_BLOCKS = {
     "B1_Curve": [
         "sp_025", "sp_05", "sp_1y", "sp_2y", "sp_3y", "sp_5y",
@@ -106,19 +109,22 @@ M2_BLOCKS = {
     "B3_FinCnd": ["im_1m", "im_3m", "im_6m", "rts_3m", "rvi", "usd_3m", "usd_6m", "usd_vol", "brent_r3"],
     "B4_Infl": ["igap", "cpi_1m", "cpi_3m", "cpi_6m", "rr", "rr_exp", "iobs", "ie_gap", "ie_3m", "ie_vh"],
     "B5_Credit": ["ce", "cc", "cr", "ce_3m", "cc_3m", "m2", "m2_3m", "m2_r", "m2x", "mb", "mb_3m", "dep_mr"],
-    "B6_Mom": ["kr_lvl", "kr_1m", "kr_3m"],
+    "B6_Mom": ["kr_lvl", "kr_1m_clip", "kr_3m_clip"],
 }
 M2_CLIP_MAP = {1: 2.5, 2: 3.5, 3: 4.5, 4: 5.0, 5: 6.0, 6: 6.5}
 M2_DELTA_MAP = {1: 0.5, 2: 0.75, 3: 1.0, 4: 1.25, 5: 1.5, 6: 1.75}
 DECAY_M2 = 0.98
 
-M3_ECM_COLS = ["sp_long", "depo_sp", "rr_exp", "kr_dev36", "cc", "m2_r", "im_6m"]
-M3_ECM_SIGNS = [+1, +1, -1, -1, +1, +1, +1]
+M3_ECM_COLS = [
+    "sp_long", "depo_sp", "rr_exp", "kr_dev36", "cc", "m2_r", "im_6m",
+    "slope_5_1", "cpi_3m", "cc_3m", "rr_tight",
+]
+M3_ECM_SIGNS = [+1, +1, -1, -1, +1, +1, +1, +1, +1, +1, -1]
 M3_BLOCKS = {
     "L1_LongCurve_Depo": ["sp_5y", "sp_10y", "fwd_1y1y", "fwd_2y3y", "slope_5_1", "depo_sp"],
-    "L2_RealEquilib": ["rr_exp", "rr", "kr_dev36"],
-    "L3_Credit_Money": ["m2", "m2_r", "m0", "m2x", "mb", "cc", "ce", "ce_3m", "dep_mr"],
-    "L4_FinCond_Infl": ["im_6m", "im_3m", "igap", "ie_gap", "usd_6m"],
+    "L2_RealEquilib": ["rr_exp", "rr", "kr_dev36", "rr_tight"],
+    "L3_Credit_Money": ["m2", "m2_r", "m0", "m2x", "mb", "cc", "ce", "ce_3m", "dep_mr", "m2_3m", "cc_3m"],
+    "L4_FinCond_Infl": ["im_6m", "im_3m", "igap", "ie_gap", "usd_6m", "ie_3m"],
 }
 M3_CLIP_MAP = {6: 6.5, 9: 7.5, 12: 8.5}
 M3_DELTA_MAP = {6: 1.75, 9: 2.25, 12: 2.5}
@@ -130,7 +136,9 @@ CLIP_ALL = {1: 2.5, 2: 3.5, 3: 4.5, 4: 5.0, 5: 6.0, 6: 6.5, 9: 7.5, 12: 8.5}
 DELTA_ALL = {1: 0.5, 2: 0.75, 3: 1.0, 4: 1.25, 5: 1.5, 6: 1.75, 9: 2.25, 12: 2.5}
 OVERLAP_W_M3 = {1: 0.0, 2: 0.0, 3: 0.0, 4: 0.15, 5: 0.30, 6: 0.45, 9: 0.75, 12: 1.0}
 CURVE_CONF_W = {0: 1e6, 1: 4.0, 2: 2.5, 3: 1.8, 4: 1.4, 5: 1.1, 6: 1.0, 9: 0.65, 12: 0.50}
-CURVE_LAM = 12.0
+CURVE_LAM = 8.0
+V4_SCALE_MIN_H = 4
+V4_SCALE_CAP = 1.55
 
 
 def smooth_curve_v3(raw_preds_by_h, lam=CURVE_LAM):
@@ -793,7 +801,7 @@ def build_live_snapshot(report):
     return {
         "data_as_of": report["data_as_of"],
         "recorded_at_utc": report["generated_at_utc"],
-        "version": report.get("version", "v3"),
+        "version": report.get("version", "v4"),
         "current_kr": report["current_kr"],
         "next_meeting": report["next_meeting"],
         "days_to_meeting": report.get("days_to_meeting"),
@@ -1834,6 +1842,9 @@ def build_monthly_features(wrows, mb_yoy, allow_live_macro_ffill=False):
             "cr": r1["credit_ret_yoy"], "ce_3m": r1["credit_econ_yoy"] - r4["credit_econ_yoy"],
             "dep_mr": r1["dep_hh_yoy"] - r1["credit_ret_yoy"],
             "kr_lvl": kr, "kr_1m": kr - r1["kr"], "kr_3m": kr - r3["kr"],
+            "kr_1m_clip": max(-1.5, min(1.5, kr - r1["kr"])),
+            "kr_3m_clip": max(-2.5, min(2.5, kr - r3["kr"])),
+            "rr_tight": max(0.0, (kr - ie) - 4.0),
             "sp_med": 0.5 * (r["z1"] - kr) + 0.5 * (r["z2"] - kr),
             "sp_long": 0.5 * (r["z5"] - kr) + 0.5 * (r["z10"] - kr),
         })
@@ -1976,15 +1987,17 @@ def _m1_fit_and_predict(train_rows, target_row):
 
 def _m2_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
     cy, dh = CLIP_ALL[h], DELTA_ALL[h]
+    ct_cols = M2_CT_LONG if h >= 4 else M2_CT_CLIP
+    ct_signs = M2_CT_SIGNS_LONG if h >= 4 else M2_CT_SIGNS
     m_ct = WeightedHuberElasticNet(
-        alpha=16.0, l1=0.0, delta=dh, clip_y=cy, signs=M2_CT_SIGNS,
+        alpha=16.0, l1=0.0, delta=dh, clip_y=cy, signs=ct_signs,
         decay=DECAY_M2, crisis_w=1.0, robust_sc=False,
-    ).fit([[tf[c] for c in M2_CT_COLS] for tf in train_rows], train_y)
+    ).fit([[tf[c] for c in ct_cols] for tf in train_rows], train_y)
     m_pls = WeightedBlockPLS(
         M2_BLOCKS, alpha=14.0, delta=dh, clip_y=cy, signs=[1] * len(M2_BLOCKS),
         decay=DECAY_M2, crisis_w=1.0, robust_sc=False,
     ).fit(train_rows, train_y)
-    p_raw = 0.70 * m_ct.predict_one([target_row[c] for c in M2_CT_COLS]) + 0.30 * m_pls.predict_one(target_row)
+    p_raw = 0.70 * m_ct.predict_one([target_row[c] for c in ct_cols]) + 0.30 * m_pls.predict_one(target_row)
     probs = None
     if with_probs:
         clf = SoftmaxClassifier(l2=4.0, lr=0.15, epochs=180).fit(
@@ -1996,6 +2009,42 @@ def _m2_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
         "champ_step": round_cbr(p_raw, dz=0.20 if h == 1 else 0.15),
         "probs": probs,
     }
+
+
+def _apply_causal_scale_v4(raw_by_ym, feats, kr_by_idx, feb22_idx, min_h=V4_SCALE_MIN_H, beta_cap=V4_SCALE_CAP):
+    """Строго каузальная калибровка амплитуды beta_h(t) по прошлым нешоковым точкам с target <= t."""
+    feat_by_ym = {f["ym"]: f for f in feats}
+    eval_yms = sorted(raw_by_ym.keys())
+    scaled = {ym: dict(raw_by_ym[ym]) for ym in eval_yms}
+
+    for h in CURVE_H_LIST:
+        if h < min_h:
+            continue
+        hist_pairs = []
+        for ym in eval_yms:
+            f = feat_by_ym[ym]
+            if h not in raw_by_ym[ym]:
+                continue
+            if (f["idx"] + h) in kr_by_idx and kr_by_idx[f["idx"] + h] is not None:
+                dy = kr_by_idx[f["idx"] + h] - f["kr"]
+                is_sh = (f["idx"] < feb22_idx <= f["idx"] + h)
+                hist_pairs.append((f["idx"] + h, raw_by_ym[ym][h], dy, is_sh))
+        for ym in eval_yms:
+            if h not in raw_by_ym[ym]:
+                continue
+            cur_idx = feat_by_ym[ym]["idx"]
+            past = [
+                (pr, ac) for tgt_idx, pr, ac, is_sh in hist_pairs
+                if tgt_idx <= cur_idx and not is_sh
+            ]
+            if len(past) >= 12:
+                num = sum(pr * ac for pr, ac in past)
+                den = sum(pr * pr for pr, _ in past)
+                beta = max(1.0, min(beta_cap, num / den)) if den > 1e-6 else 1.0
+            else:
+                beta = 1.0
+            scaled[ym][h] = raw_by_ym[ym][h] * beta
+    return scaled
 
 
 def _m3_fit_and_predict(train_rows, train_y, target_row, h, with_probs=True):
@@ -2204,7 +2253,7 @@ def compute_report(
                         if h in (9, 12):
                             m3_comps[f"{h}m"] = {"ecm": round(out3["ecm"], 2), "blk4": round(out3["blk4"], 2)}
 
-    reconciled_by_ym = {}
+    blended_by_ym = {}
     for f in eval_mfeats:
         ym = f["ym"]
         blended = {}
@@ -2223,7 +2272,10 @@ def compute_report(
                 ok_curve = False
                 break
         if ok_curve:
-            reconciled_by_ym[ym] = smooth_curve_v3(blended, lam=CURVE_LAM)
+            blended_by_ym[ym] = blended
+
+    blended_by_ym = _apply_causal_scale_v4(blended_by_ym, mfeats, kr_by_idx, feb22_idx)
+    reconciled_by_ym = {ym: smooth_curve_v3(vals, lam=CURVE_LAM) for ym, vals in blended_by_ym.items()}
 
     def _blend_live_probs(h):
         p2 = m2_live_probs.get(h)
@@ -2454,7 +2506,7 @@ def compute_report(
 
     history_kr = [{"ym": r["ym"], "kr": round(r["kr"], 2)} for r in wrows[-24:] if r["kr"] is not None]
     report = {
-        "version": "v3",
+        "version": "v4",
         "generated_at_utc": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "data_as_of": live_date,
         "current_kr": round(live_feat["kr"], 2),
@@ -2472,7 +2524,7 @@ def compute_report(
         "routing": {
             "M1": "Модели 3d/7d/14d/21d/30d до заседания (автовыбор ближайшей)",
             "M2": "1–6 мес. (плавная стыковка с M3 на 4–9 мес.)",
-            "M3": "9 и 12 мес. (+ сглаживание траектории v3)",
+            "M3": "9 и 12 мес. (опережающие сигналы + калибровка амплитуды v4)",
         },
         "drivers": {
             "z025": round(zc_now["z025"], 2),
@@ -2513,7 +2565,7 @@ def compute_report(
 
 def main():
     configure_utf8_stdout()
-    parser = argparse.ArgumentParser(description="Автономный расчёт прогноза КС ЦБ РФ v3.")
+    parser = argparse.ArgumentParser(description="Автономный расчёт прогноза КС ЦБ РФ v4.")
     parser.add_argument("--offline", action="store_true", help="Не выполнять HTTP-запросы, использовать локальный кэш.")
     parser.add_argument("--as-of", type=str, default=None, help="Ограничить данные датой YYYY-MM-DD.")
     parser.add_argument("--quiet", action="store_true", help="Краткий вывод.")

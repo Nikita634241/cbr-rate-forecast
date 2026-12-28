@@ -1,4 +1,4 @@
-/* Статический клиент отчёта «Прогноз ключевой ставки ЦБ РФ · v3» (без CDN и сборщиков) */
+/* Статический клиент отчёта «Прогноз ключевой ставки ЦБ РФ · v4» (без CDN и сборщиков) */
 (function () {
   "use strict";
 
@@ -291,7 +291,7 @@
           <div class="card-head ai-card-head">
             <div>
               <h2>Риторика ЦБ РФ</h2>
-              <p class="card-sub">Первый ИИ-комментарий появится автоматически после следующего обновления по расписанию (пн, ср, пт в 09:45 МСК).</p>
+              <p class="card-sub">Первый ИИ-комментарий появится автоматически после следующего обновления по расписанию (пн, ср, пт в 09:47 МСК).</p>
             </div>
             <button type="button" class="btn btn-ghost btn-sm" data-goto-view="ai">Подробнее →</button>
           </div>
@@ -329,7 +329,7 @@
               <p class="card-sub">Ожидание первой генерации комментария</p>
             </div>
           </div>
-          <p class="ai-summary">Запустите вручную пересчёт в GitHub Actions или дождитесь автоматического обновления (пн, ср, пт в 09:45 МСК), чтобы сформировать разбор риторики ЦБ РФ и сценарии по модели v3.</p>
+          <p class="ai-summary">Запустите вручную пересчёт в GitHub Actions или дождитесь автоматического обновления (пн, ср, пт в 09:47 МСК), чтобы сформировать разбор риторики ЦБ РФ и сценарии по модели v4.</p>
           ${renderSourceLinks(ai?.sources)}
         </section>`;
     }
@@ -368,7 +368,7 @@
         <div class="card-head">
           <div>
             <h2>Выводы и сопоставление с риторикой ЦБ</h2>
-            <p class="card-sub">Анализ официальных публикаций ЦБ поверх прогноза модели v3 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
+            <p class="card-sub">Анализ официальных публикаций ЦБ поверх прогноза модели v4 (данные на ${esc(fmtRuDate(ai.data_as_of))})</p>
           </div>
           <span class="badge ${stanceBadgeClass(rh.stance)}">${esc(rh.stance_label || rh.stance)} · ${fmtSignedScore(rh.score)} / 2</span>
         </div>
@@ -377,7 +377,7 @@
         <p class="ai-summary">${esc(a.executive_summary)}</p>
         <div class="note-grid" style="margin-top:14px">
           <div class="note-box">
-            <h3>Модель v3 и риторика ЦБ</h3>
+            <h3>Модель v4 и риторика ЦБ</h3>
             <p style="margin:0">${esc(a.model_vs_rhetoric || "—")}</p>
           </div>
           ${showChangedBox ? `
@@ -425,7 +425,7 @@
         <div class="card-head">
           <div>
             <h2>Три сценария к ближайшему заседанию</h2>
-            <p class="card-sub">Построены по вероятностям модели v3 и официальным сигналам ЦБ РФ</p>
+            <p class="card-sub">Построены по вероятностям модели v4 и официальным сигналам ЦБ РФ</p>
           </div>
         </div>
         <div class="scenario-grid">${scenariosHtml}</div>
@@ -443,7 +443,7 @@
       </section>` : ""}
 
       <section class="card ai-footnote">
-        <p style="margin:0">Числовой прогноз рассчитывается эконометрической моделью v3 независимо от ИИ. Обновлено: ${esc(fmtUtcToMsk(ai.generated_at_utc))}.</p>
+        <p style="margin:0">Числовой прогноз рассчитывается эконометрической моделью v4 независимо от ИИ. Обновлено: ${esc(fmtUtcToMsk(ai.generated_at_utc))}.</p>
       </section>`;
   }
 
@@ -511,7 +511,7 @@
         <div class="card-head">
           <div>
             <h2>Траектория ключевой ставки</h2>
-            <p class="card-sub">Факт за 18 мес. (сплошная) и прогноз модели v3 на 12 мес. (пунктир). Наведите или нажмите на точку для подробностей.</p>
+            <p class="card-sub">Факт за 18 мес. (сплошная) и прогноз модели v4 на 12 мес. (пунктир). Наведите или нажмите на точку для подробностей.</p>
           </div>
           <div class="chart-controls">
             <label class="toggle"><input type="checkbox" data-band="wide" ${state.bands.wide ? "checked" : ""}><span class="swatch" style="background:rgba(30,77,64,0.14);border:1px solid #9ab5a8"></span>Широкий (~90%)</label>
@@ -587,16 +587,21 @@
       gridSvg += `<text x="${pad.l - 8}" y="${(Number(yy) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#637068">${yv}%</text>`;
     }
 
-    // X ticks (every 3 months + start/end)
+    // X ticks (skip crowding ticks and never collide with first/last)
     let xTicks = "";
     const seen = new Set();
     const allX = [...hist.map((p) => ({ idx: ymToIndex(p.ym, baseYm), ym: p.ym })), ...fcPts.map((p) => ({ idx: p.xIdx, ym: p.label }))];
+    const lastX = xOf(xMax);
+    let prevTickX = -1e9;
     allX.forEach((p, k) => {
-      if (k === 0 || k === allX.length - 1 || p.idx % 3 === 0) {
+      const isFirst = (k === 0);
+      const isLast = (k === allX.length - 1);
+      const xx = xOf(p.idx);
+      if (isFirst || isLast || (p.idx % 3 === 0 && (xx - prevTickX) >= 58 && (lastX - xx) >= 64)) {
         if (seen.has(p.idx)) return;
         seen.add(p.idx);
-        const xx = xOf(p.idx).toFixed(1);
-        xTicks += `<text x="${xx}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#637068">${esc(p.ym)}</text>`;
+        xTicks += `<text x="${xx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#637068">${esc(p.ym)}</text>`;
+        prevTickX = xx;
       }
     });
 
@@ -835,11 +840,16 @@
 
     const tickEvery = Math.max(1, Math.ceil(n / 8));
     let xTicks = "";
+    const lastX = xOf(n - 1);
+    let prevTickX = -1e9;
     rowsAsc.forEach((r, i) => {
-      if (i === 0 || i === n - 1 || i % tickEvery === 0) {
-        const xx = xOf(i).toFixed(1);
+      const isFirst = (i === 0);
+      const isLast = (i === n - 1);
+      const xx = xOf(i);
+      if (isFirst || isLast || (i % tickEvery === 0 && (xx - prevTickX) >= 58 && (lastX - xx) >= 64)) {
         const lbl = r.target.length === 10 ? r.target.slice(0, 7) : r.target;
-        xTicks += `<text x="${xx}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#637068">${esc(lbl)}</text>`;
+        xTicks += `<text x="${xx.toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="11" fill="#637068">${esc(lbl)}</text>`;
+        prevTickX = xx;
       }
     });
 
@@ -906,7 +916,7 @@
               <p class="card-sub">Каждый запуск сохраняет прогноз и автоматически сверяет его с фактом ЦБ после наступления даты.</p>
             </div>
           </div>
-          <div class="hist-empty">Журнал ещё не сформирован — он появится автоматически после ближайшего обновления (пн, ср, пт в 09:45 МСК).</div>
+          <div class="hist-empty">Журнал ещё не сформирован — он появится автоматически после ближайшего обновления (пн, ср, пт в 09:47 МСК).</div>
         </section>`;
     } else {
       const s = h.summary;
@@ -966,7 +976,7 @@
             <div class="kpi-value"><span class="kpi-num">${s.snapshots_count}</span></div>
             <div class="kpi-foot">
               <span>Первый снимок: <strong>${esc(fmtRuDate(s.first_snapshot_date))}</strong></span>
-              <span>Пополнение: пн, ср, пт в 09:45 МСК</span>
+              <span>Пополнение: пн, ср, пт в 09:47 МСК</span>
             </div>
           </article>
           <article class="kpi-card">
@@ -1152,11 +1162,11 @@
         </div>
         <div class="note-grid">
           <div class="note-box">
-            <h3>Как работает модель v3</h3>
+            <h3>Как работает модель v4</h3>
             <ul>
               <li><strong>Ближайшее заседание (модели на 3–30 дн. до решения):</strong> оценивает решение по рыночной кривой ОФЗ, ставкам денежного рынка и индексу гособлигаций (${esc(r.sample_coverage.model1)}).</li>
-              <li><strong>Среднесрочный горизонт (1–6 мес.):</strong> сочетает правило денежно-кредитной политики с макроиндикаторами и плавно стыкуется с долгосрочным прогнозом (${esc(r.sample_coverage.model2)}).</li>
-              <li><strong>Долгосрочный горизонт (9–12 мес.):</strong> опирается на долгосрочное равновесие ставки и макрофакторы со сглаживанием всей кривой, чтобы убрать искусственные скачки между сроками.</li>
+              <li><strong>Среднесрочный горизонт (1–6 мес.):</strong> сочетает правило денежно-кредитной политики с макроиндикаторами, ограничивает шоковую инерцию после резких скачков ставки и плавно стыкуется с долгосрочным прогнозом (${esc(r.sample_coverage.model2)}).</li>
+              <li><strong>Долгосрочный горизонт (9–12 мес.):</strong> опирается на долгосрочное равновесие, опережающие сигналы разворота (наклон кривой ОФЗ, 3-месячные импульсы инфляции и кредита, высокая реальная ставка) и каузальную калибровку амплитуды со сглаживанием всей кривой.</li>
             </ul>
           </div>
           <div class="note-box">
