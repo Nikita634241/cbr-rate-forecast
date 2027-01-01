@@ -1,8 +1,8 @@
 {
   "version": "bt-v1",
   "kind": "walk_forward_backtest",
-  "generated_at_utc": "2026-12-30T14:45:47Z",
-  "data_as_of": "2026-12-29",
+  "generated_at_utc": "2027-01-01T15:27:19Z",
+  "data_as_of": "2026-12-30",
   "horizons": {
     "M1_7d": {
       "horizon_code": "M1_7d",

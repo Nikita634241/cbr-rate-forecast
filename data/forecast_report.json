@@ -1,10 +1,10 @@
 {
   "version": "v4",
-  "generated_at_utc": "2026-12-30T14:45:47Z",
-  "data_as_of": "2026-12-29",
+  "generated_at_utc": "2027-01-01T15:27:19Z",
+  "data_as_of": "2026-12-30",
   "current_kr": 14.0,
   "next_meeting": "2027-02-12",
-  "days_to_meeting": 45,
+  "days_to_meeting": 44,
   "active_m1_code": "M1_30d",
   "m1_out_of_domain": true,
   "coverage_method": "loo_ex22_causal_24_26",
@@ -20,30 +20,30 @@
     "M3": "9 и 12 мес. (опережающие сигналы + калибровка амплитуды v4)"
   },
   "drivers": {
-    "z025": 13.0,
-    "z1": 14.0,
-    "z5": 16.77,
-    "z10": 17.37,
-    "slope_5_1": 2.77,
-    "ruonia": 13.75,
+    "z025": 11.18,
+    "z1": 13.37,
+    "z5": 16.68,
+    "z10": 17.31,
+    "slope_5_1": 3.31,
+    "ruonia": 13.97,
     "depo_top10": 13.35,
-    "rgbi": 109.96,
-    "usd": 81.97,
+    "rgbi": 110.02,
+    "usd": 82.08,
     "cpi_yoy": 7.29,
     "cpi_ym": "2026-11",
     "infl_exp": 13.77,
     "infl_exp_ym": "2026-12",
     "m1_raw_range": [
-      -0.14,
-      0.04
+      -0.36,
+      -0.07
     ],
     "m3_9m_components": {
-      "ecm": 1.81,
-      "blk4": 3.09
+      "ecm": 1.8,
+      "blk4": 3.21
     },
     "m3_12m_components": {
-      "ecm": 3.12,
-      "blk4": 4.29
+      "ecm": 3.32,
+      "blk4": 4.44
     },
     "live_macro_note": ""
   },
@@ -153,13 +153,13 @@
       "target": "2027-02-12",
       "has_meeting": true,
       "calendar_no_meeting": false,
-      "pred_kr": 14.0,
-      "shift_pp": 0.0,
-      "raw_shift_pp": 0.04,
+      "pred_kr": 13.75,
+      "shift_pp": -0.25,
+      "raw_shift_pp": -0.07,
       "probs": {
-        "cut": 34.3,
-        "hold": 53.5,
-        "hike": 12.2
+        "cut": 80.8,
+        "hold": 17.5,
+        "hike": 1.7
       },
       "probs_source": "m1_softmax",
       "dir3_19_26_%": 68.9,
@@ -178,8 +178,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.25,
-          "low_kr": 13.75,
-          "high_kr": 14.25,
+          "low_kr": 13.5,
+          "high_kr": 14.0,
           "accuracy_ex22_%": 70.7,
           "accuracy_all_%": 67.2,
           "accuracy_24_26_%": 70.8
@@ -188,8 +188,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 0.5,
-          "low_kr": 13.5,
-          "high_kr": 14.5,
+          "low_kr": 13.25,
+          "high_kr": 14.25,
           "accuracy_ex22_%": 82.8,
           "accuracy_all_%": 80.3,
           "accuracy_24_26_%": 79.2
@@ -198,8 +198,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 1.0,
-          "low_kr": 13.0,
-          "high_kr": 15.0,
+          "low_kr": 12.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 93.1,
           "accuracy_all_%": 90.2,
           "accuracy_24_26_%": 87.5
@@ -213,13 +213,13 @@
       "target": "2027-02-12",
       "has_meeting": true,
       "calendar_no_meeting": false,
-      "pred_kr": 14.0,
-      "shift_pp": 0.0,
-      "raw_shift_pp": -0.02,
+      "pred_kr": 13.75,
+      "shift_pp": -0.25,
+      "raw_shift_pp": -0.19,
       "probs": {
-        "cut": 30.5,
-        "hold": 60.0,
-        "hike": 9.5
+        "cut": 68.9,
+        "hold": 29.2,
+        "hike": 1.9
       },
       "probs_source": "m1_softmax",
       "dir3_19_26_%": 75.4,
@@ -238,8 +238,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.25,
-          "low_kr": 13.75,
-          "high_kr": 14.25,
+          "low_kr": 13.5,
+          "high_kr": 14.0,
           "accuracy_ex22_%": 74.1,
           "accuracy_all_%": 73.8,
           "accuracy_24_26_%": 79.2
@@ -248,8 +248,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 0.5,
-          "low_kr": 13.5,
-          "high_kr": 14.5,
+          "low_kr": 13.25,
+          "high_kr": 14.25,
           "accuracy_ex22_%": 84.5,
           "accuracy_all_%": 83.6,
           "accuracy_24_26_%": 83.3
@@ -258,8 +258,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 1.0,
-          "low_kr": 13.0,
-          "high_kr": 15.0,
+          "low_kr": 12.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 94.8,
           "accuracy_all_%": 93.4,
           "accuracy_24_26_%": 91.7
@@ -273,13 +273,13 @@
       "target": "2027-02-12",
       "has_meeting": true,
       "calendar_no_meeting": false,
-      "pred_kr": 14.0,
-      "shift_pp": 0.0,
-      "raw_shift_pp": -0.1,
+      "pred_kr": 13.75,
+      "shift_pp": -0.25,
+      "raw_shift_pp": -0.22,
       "probs": {
-        "cut": 33.2,
-        "hold": 56.6,
-        "hike": 10.2
+        "cut": 48.3,
+        "hold": 47.0,
+        "hike": 4.7
       },
       "probs_source": "m1_softmax",
       "dir3_19_26_%": 73.8,
@@ -298,8 +298,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.25,
-          "low_kr": 13.75,
-          "high_kr": 14.25,
+          "low_kr": 13.5,
+          "high_kr": 14.0,
           "accuracy_ex22_%": 72.4,
           "accuracy_all_%": 70.5,
           "accuracy_24_26_%": 75.0
@@ -308,8 +308,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 0.5,
-          "low_kr": 13.5,
-          "high_kr": 14.5,
+          "low_kr": 13.25,
+          "high_kr": 14.25,
           "accuracy_ex22_%": 79.3,
           "accuracy_all_%": 77.0,
           "accuracy_24_26_%": 75.0
@@ -318,8 +318,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 1.0,
-          "low_kr": 13.0,
-          "high_kr": 15.0,
+          "low_kr": 12.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 94.8,
           "accuracy_all_%": 93.4,
           "accuracy_24_26_%": 91.7
@@ -333,13 +333,13 @@
       "target": "2027-02-12",
       "has_meeting": true,
       "calendar_no_meeting": false,
-      "pred_kr": 14.0,
-      "shift_pp": 0.0,
-      "raw_shift_pp": -0.06,
+      "pred_kr": 13.75,
+      "shift_pp": -0.25,
+      "raw_shift_pp": -0.13,
       "probs": {
-        "cut": 29.1,
-        "hold": 61.2,
-        "hike": 9.7
+        "cut": 52.0,
+        "hold": 43.3,
+        "hike": 4.7
       },
       "probs_source": "m1_softmax",
       "dir3_19_26_%": 75.4,
@@ -358,8 +358,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.25,
-          "low_kr": 13.75,
-          "high_kr": 14.25,
+          "low_kr": 13.5,
+          "high_kr": 14.0,
           "accuracy_ex22_%": 74.1,
           "accuracy_all_%": 70.5,
           "accuracy_24_26_%": 79.2
@@ -368,8 +368,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 0.5,
-          "low_kr": 13.5,
-          "high_kr": 14.5,
+          "low_kr": 13.25,
+          "high_kr": 14.25,
           "accuracy_ex22_%": 82.8,
           "accuracy_all_%": 78.7,
           "accuracy_24_26_%": 79.2
@@ -378,8 +378,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 1.0,
-          "low_kr": 13.0,
-          "high_kr": 15.0,
+          "low_kr": 12.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 94.8,
           "accuracy_all_%": 90.2,
           "accuracy_24_26_%": 91.7
@@ -393,13 +393,13 @@
       "target": "2027-02-12",
       "has_meeting": true,
       "calendar_no_meeting": false,
-      "pred_kr": 14.0,
-      "shift_pp": 0.0,
-      "raw_shift_pp": -0.14,
+      "pred_kr": 13.75,
+      "shift_pp": -0.25,
+      "raw_shift_pp": -0.36,
       "probs": {
-        "cut": 42.9,
-        "hold": 52.1,
-        "hike": 5.0
+        "cut": 86.1,
+        "hold": 13.5,
+        "hike": 0.4
       },
       "probs_source": "m1_softmax",
       "dir3_19_26_%": 70.5,
@@ -418,8 +418,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.25,
-          "low_kr": 13.75,
-          "high_kr": 14.25,
+          "low_kr": 13.5,
+          "high_kr": 14.0,
           "accuracy_ex22_%": 70.7,
           "accuracy_all_%": 67.2,
           "accuracy_24_26_%": 66.7
@@ -428,8 +428,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 0.5,
-          "low_kr": 13.5,
-          "high_kr": 14.5,
+          "low_kr": 13.25,
+          "high_kr": 14.25,
           "accuracy_ex22_%": 81.0,
           "accuracy_all_%": 77.0,
           "accuracy_24_26_%": 79.2
@@ -438,8 +438,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 1.0,
-          "low_kr": 13.0,
-          "high_kr": 15.0,
+          "low_kr": 12.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 93.1,
           "accuracy_all_%": 88.5,
           "accuracy_24_26_%": 87.5
@@ -460,7 +460,7 @@
       "no_meeting_sample_n": 30,
       "pred_kr": 14.0,
       "shift_pp": 0.0,
-      "raw_shift_pp": 0.09,
+      "raw_shift_pp": 0.06,
       "probs": {
         "cut": 4.8,
         "hold": 90.5,
@@ -523,13 +523,13 @@
       "anchored_to_m1": true,
       "unanchored_m2_pred_kr": 14.25,
       "no_meeting_sample_n": null,
-      "pred_kr": 14.0,
-      "shift_pp": 0.0,
-      "raw_shift_pp": 0.22,
+      "pred_kr": 13.75,
+      "shift_pp": -0.25,
+      "raw_shift_pp": 0.16,
       "probs": {
-        "cut": 42.9,
-        "hold": 52.1,
-        "hike": 5.0
+        "cut": 86.1,
+        "hold": 13.5,
+        "hike": 0.4
       },
       "probs_source": "anchored_M1_30d",
       "dir3_19_26_%": 62.7,
@@ -548,8 +548,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.25,
-          "low_kr": 13.75,
-          "high_kr": 14.25,
+          "low_kr": 13.5,
+          "high_kr": 14.0,
           "accuracy_ex22_%": 70.7,
           "accuracy_all_%": 67.2,
           "accuracy_24_26_%": 66.7
@@ -558,8 +558,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 0.5,
-          "low_kr": 13.5,
-          "high_kr": 14.5,
+          "low_kr": 13.25,
+          "high_kr": 14.25,
           "accuracy_ex22_%": 81.0,
           "accuracy_all_%": 77.0,
           "accuracy_24_26_%": 79.2
@@ -568,8 +568,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 1.0,
-          "low_kr": 13.0,
-          "high_kr": 15.0,
+          "low_kr": 12.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 93.1,
           "accuracy_all_%": 88.5,
           "accuracy_24_26_%": 87.5
@@ -586,15 +586,15 @@
       "is_calendar_assumption": false,
       "calendar_carry_forward": false,
       "anchored_to_m1": false,
-      "unanchored_m2_pred_kr": 14.5,
+      "unanchored_m2_pred_kr": 14.25,
       "no_meeting_sample_n": null,
-      "pred_kr": 14.5,
-      "shift_pp": 0.5,
-      "raw_shift_pp": 0.43,
+      "pred_kr": 14.25,
+      "shift_pp": 0.25,
+      "raw_shift_pp": 0.34,
       "probs": {
-        "cut": 30.4,
-        "hold": 13.0,
-        "hike": 56.6
+        "cut": 35.1,
+        "hold": 12.5,
+        "hike": 52.4
       },
       "probs_source": "curve_residuals",
       "dir3_19_26_%": 62.7,
@@ -613,8 +613,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 0.5,
-          "low_kr": 14.0,
-          "high_kr": 15.0,
+          "low_kr": 13.75,
+          "high_kr": 14.75,
           "accuracy_ex22_%": 57.1,
           "accuracy_all_%": 54.2,
           "accuracy_24_26_%": 54.5
@@ -623,8 +623,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 1.25,
-          "low_kr": 13.25,
-          "high_kr": 15.75,
+          "low_kr": 13.0,
+          "high_kr": 15.5,
           "accuracy_ex22_%": 76.8,
           "accuracy_all_%": 72.9,
           "accuracy_24_26_%": 72.7
@@ -633,8 +633,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 2.0,
-          "low_kr": 12.5,
-          "high_kr": 16.5,
+          "low_kr": 12.25,
+          "high_kr": 16.25,
           "accuracy_ex22_%": 92.9,
           "accuracy_all_%": 88.1,
           "accuracy_24_26_%": 100.0
@@ -655,11 +655,11 @@
       "no_meeting_sample_n": null,
       "pred_kr": 14.75,
       "shift_pp": 0.75,
-      "raw_shift_pp": 0.74,
+      "raw_shift_pp": 0.63,
       "probs": {
-        "cut": 32.1,
+        "cut": 36.4,
         "hold": 10.5,
-        "hike": 57.4
+        "hike": 53.1
       },
       "probs_source": "curve_residuals",
       "dir3_19_26_%": 67.2,
@@ -716,15 +716,15 @@
       "is_calendar_assumption": false,
       "calendar_carry_forward": true,
       "anchored_to_m1": false,
-      "unanchored_m2_pred_kr": 15.25,
+      "unanchored_m2_pred_kr": 15.0,
       "no_meeting_sample_n": null,
       "pred_kr": 14.75,
       "shift_pp": 0.75,
-      "raw_shift_pp": 1.13,
+      "raw_shift_pp": 1.02,
       "probs": {
-        "cut": 32.1,
+        "cut": 36.4,
         "hold": 10.5,
-        "hike": 57.4
+        "hike": 53.1
       },
       "probs_source": "carry_forward_no_meeting",
       "dir3_19_26_%": 66.7,
@@ -785,11 +785,11 @@
       "no_meeting_sample_n": null,
       "pred_kr": 15.5,
       "shift_pp": 1.5,
-      "raw_shift_pp": 1.6,
+      "raw_shift_pp": 1.52,
       "probs": {
-        "cut": 14.3,
-        "hold": 5.1,
-        "hike": 80.6
+        "cut": 15.8,
+        "hold": 5.7,
+        "hike": 78.5
       },
       "probs_source": "curve_residuals",
       "dir3_19_26_%": 64.9,
@@ -845,13 +845,13 @@
       "calendar_no_meeting": false,
       "pred_kr": 17.25,
       "shift_pp": 3.25,
-      "raw_shift_pp": 3.3,
-      "d_ecm": 1.81,
-      "d_blk4": 3.09,
+      "raw_shift_pp": 3.34,
+      "d_ecm": 1.8,
+      "d_blk4": 3.21,
       "probs": {
-        "cut": 2.6,
+        "cut": 2.5,
         "hold": 0.8,
-        "hike": 96.6
+        "hike": 96.7
       },
       "probs_source": "curve_residuals",
       "dir3_19_26_%": 76.4,
@@ -905,11 +905,11 @@
       "target": "2027-12",
       "has_meeting": true,
       "calendar_no_meeting": false,
-      "pred_kr": 19.25,
-      "shift_pp": 5.25,
-      "raw_shift_pp": 5.26,
-      "d_ecm": 3.12,
-      "d_blk4": 4.29,
+      "pred_kr": 19.5,
+      "shift_pp": 5.5,
+      "raw_shift_pp": 5.46,
+      "d_ecm": 3.32,
+      "d_blk4": 4.44,
       "probs": {
         "cut": 0.0,
         "hold": 0.0,
@@ -932,8 +932,8 @@
           "tier": "Узкий",
           "target_level_%": 50,
           "radius_pp": 2.0,
-          "low_kr": 17.25,
-          "high_kr": 21.25,
+          "low_kr": 17.5,
+          "high_kr": 21.5,
           "accuracy_ex22_%": 60.0,
           "accuracy_all_%": 56.6,
           "accuracy_24_26_%": 62.5
@@ -942,8 +942,8 @@
           "tier": "Основной",
           "target_level_%": 75,
           "radius_pp": 3.25,
-          "low_kr": 16.0,
-          "high_kr": 22.5,
+          "low_kr": 16.25,
+          "high_kr": 22.75,
           "accuracy_ex22_%": 75.6,
           "accuracy_all_%": 73.6,
           "accuracy_24_26_%": 75.0
@@ -952,8 +952,8 @@
           "tier": "Широкий",
           "target_level_%": 90,
           "radius_pp": 4.0,
-          "low_kr": 15.25,
-          "high_kr": 23.25,
+          "low_kr": 15.5,
+          "high_kr": 23.5,
           "accuracy_ex22_%": 95.6,
           "accuracy_all_%": 90.6,
           "accuracy_24_26_%": 100.0
@@ -976,15 +976,15 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-12-30",
-      "detail": "+40 дн."
+      "detail": "+38 дн."
     },
     {
       "id": "cbr_zcyc",
       "name": "КБД ОФЗ (кривая доходностей)",
       "provider": "cbr.ru",
       "status": "ok",
-      "last_date": "2026-12-29",
-      "detail": "+39 дн."
+      "last_date": "2026-12-30",
+      "detail": "+38 дн."
     },
     {
       "id": "cbr_ruonia",
@@ -992,7 +992,7 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-12-29",
-      "detail": "+39 дн."
+      "detail": "+37 дн."
     },
     {
       "id": "cbr_depo",
@@ -1000,7 +1000,7 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-12-25",
-      "detail": "+11 дек."
+      "detail": "+9 дек."
     },
     {
       "id": "cbr_bliq",
@@ -1008,14 +1008,14 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-12-30",
-      "detail": "+64 дн."
+      "detail": "+62 дн."
     },
     {
       "id": "cbr_usd",
       "name": "Курс USD/RUB",
       "provider": "cbr.ru",
       "status": "ok",
-      "last_date": "2026-12-30",
+      "last_date": "2026-12-31",
       "detail": "+39 дн."
     },
     {
@@ -1023,16 +1023,16 @@
       "name": "Индексы IMOEX / RTSI / RVI / RGBI",
       "provider": "iss.moex.com",
       "status": "ok",
-      "last_date": "2026-12-29",
+      "last_date": "2026-12-30",
       "detail": "IMOEX/RTSI/RVI/RGBI"
     },
     {
       "id": "moex_br",
       "name": "Нефть Brent (фьючерс BR)",
       "provider": "iss.moex.com",
-      "status": "fallback",
-      "last_date": "—",
-      "detail": "fallback: name 'time' is not defined"
+      "status": "ok",
+      "last_date": "2026-12-30",
+      "detail": "контракт BRF7+BRG7"
     },
     {
       "id": "cbr_infl",
@@ -1048,7 +1048,7 @@
       "provider": "cbr.ru",
       "status": "ok",
       "last_date": "2026-11",
-      "detail": "36 мес."
+      "detail": "24 мес."
     },
     {
       "id": "cbr_infl_exp",
